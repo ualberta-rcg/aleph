@@ -1,0 +1,16 @@
+# Qwen/Qwen4-35B-A3B-FP8 checkpoint (~57 GB: 35B LM + 20B n-gram embedding + 2B MTP +
+# vision encoder, FP8 E4M3) persists on NFS (nfs-models SC) so restarts, wake-from-zero
+# and redeploys skip the re-download. Staged by the ISVC initContainer (gemma-4
+# venv-on-PVC pattern). Pad 57 GB -> 80 Gi (gemma-4-31b sizing).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: qwen4-35b-a3b
+  namespace: models
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: nfs-models
+  resources:
+    requests:
+      storage: 80Gi

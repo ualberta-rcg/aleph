@@ -1,0 +1,193 @@
+# Qwen/Qwen4-35B-A3B-FP8 — 35B-total / 3B-active MoE VLM (text+image+video), hybrid
+# attention (3x Gated DeltaNet linear -> 1x Qwen Sparse Attention per block, 40 layers),
+# native 1M context, effort-level thinking (off/low/high/xhigh) + tools.
+#
+# Card math (2x whole L40S, pre-quantized FP8 checkpoint, util 0.90):
+#   GPU weights 39.7 GB (FP8; only routed MoE experts quantized, everything else bf16)
+#   -> ~20 GB/card; per-card budget 41.5 GiB -> ~43 GiB KV pool across the TP group.
+#   Only 10/40 layers are full attention (2 KV heads, head_dim 256) -> KV ~10 KB/token
+#   at fp8 -> millions of tokens of pool; 524288 max-model-len is a small slice of it
+#   (raise toward the native 1M after the pressure pass).
+#   The 20B n-gram embedding (~20.5 GB FP8) is offloaded to HOST RAM by vLLM ->
+#   pod memory sized 48Gi/96Gi accordingly.
+#
+# Image: official dedicated qwen4 tag, digest-pinned (operator rule: never :latest;
+# fleet pin v0.32.0 predates the qwen4_moe arch). cu132 build matches node drivers
+# 595.71.05 (CUDA 13.2).
+#
+# Recipe deviations for L40S (SM89) vs the official vLLM recipe:
+#   - --kv-cache-dtype fp8 (recipe: nvfp4 — NO backend on SM89; qwen38-27b
+#     crashloop-proven; fp8+FlashInfer is the fleet-proven path on this family)
+#   - --tensor-parallel-size 2 + --disable-custom-all-reduce (recipe is TP1 on
+#     80 GB-class GPUs; L40S = 48 GB -> TP2; L40S PCIe/NODE topology -> NCCL)
+#   - --max-model-len 524288 (recipe: auto; deterministic fleet cap first)
+#
+# HAMi TP>=2 recipe: whole devices (nvidia.com/gpu=2, NO gpumem).
+# Parsers: qwen4 tool + reasoning (new in this image). MTP speculative decoding per
+# recipe (qwen38 precedent: ~2.8-3.1 acceptance).
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: qwen4-35b-a3b
+  namespace: models
+  annotations:
+    autoscaling.knative.dev/scale-down-delay: "5m"
+    autoscaling.knative.dev/scale-to-zero-pod-retention-period: "15m"
+    serving.knative.dev/progress-deadline: "2400s"
+spec:
+  predictor:
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: node-role.kubernetes.io/control-plane
+                  operator: DoesNotExist
+    minReplicas: 0
+    maxReplicas: 1
+    scaleTarget: 8
+    scaleMetric: concurrency
+    timeout: 600
+    nodeSelector:
+      gpu: "on"
+    initContainers:
+      - name: setup
+        image: python:3.11-slim
+        env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: token
+          - name: HF_HUB_ENABLE_HF_TRANSFER
+            value: "1"
+        command:
+          - bash
+          - -c
+        args:
+          - |
+            set -e
+            # Persisted helper venv on the PVC so cold starts skip the reinstall.
+            if [ ! -d /data/venv/bin ]; then
+                echo "Creating venv..."
+                python3 -m venv /data/venv
+                /data/venv/bin/pip install -U pip
+                /data/venv/bin/pip install huggingface_hub hf_transfer
+                echo "venv ready."
+            else
+                echo "venv exists, skipping."
+            fi
+            # Download weights to /data/model (skips if already present).
+            if [ -f /data/model/config.json ]; then
+                echo "Qwen4-35B-A3B-FP8 weights already on PVC, skipping download."
+            else
+                echo "Downloading Qwen/Qwen4-35B-A3B-FP8 (~57 GB, ungated) ..."
+                /data/venv/bin/python3 -u <<'PY'
+            import os
+            from huggingface_hub import snapshot_download
+            snapshot_download(
+                repo_id="Qwen/Qwen4-35B-A3B-FP8",
+                local_dir="/data/model",
+                local_dir_use_symlinks=False,
+                token=os.environ.get("HF_TOKEN"),
+                ignore_patterns=["*.pt", "*.pth", "original/*", "*.gguf"],
+            )
+            print("Download finished.", flush=True)
+            PY
+            fi
+        resources:
+          requests:
+            cpu: "4"
+            memory: 8Gi
+        volumeMounts:
+          - name: qwen4-35b-a3b
+            mountPath: /data
+    containers:
+      - name: kserve-container
+        image: vllm/vllm-openai:qwen4@sha256:5db74326d369be645e368454e81e0fd46e5bc0b383996254838bd776ebcd88ae
+        command:
+          - vllm
+        args:
+          - serve
+          - /data/model
+          - --served-model-name=qwen4-35b-a3b
+          # reference tokenizer is remote code (tiktoken-based) — required
+          - --trust-remote-code
+          - --tensor-parallel-size=2
+          # 524288 first (native 1M; raise after pressure pass)
+          - --max-model-len=524288
+          # recipe says nvfp4 — no SM89 backend; fp8 KV is the proven L40S path
+          - --kv-cache-dtype=fp8
+          - --attention-config.indexer_kv_dtype=fp8
+          - --gpu-memory-utilization=0.90
+          - --max-num-seqs=16
+          - --max-num-batched-tokens=8192
+          - --enable-prefix-caching
+          - --disable-flashinfer-autotune
+          # media limits matched to gemma-4-31b / molmo2-8b fleet parity
+          - '--limit-mm-per-prompt={"image": 32, "video": 8}'
+          - --reasoning-parser=qwen4
+          - --enable-auto-tool-choice
+          - --tool-call-parser=qwen4
+          # MTP speculative decoding (official recipe; qwen38 precedent)
+          - '--speculative-config={"method": "mtp", "num_speculative_tokens": 3, "index_share_for_mtp_iteration": true}'
+          # TP>=2 on HAMi/L40S: NCCL native (custom all-reduce busy-waits, no P2P)
+          - --disable-custom-all-reduce
+          - --port=8080
+        env:
+          - name: HF_HUB_OFFLINE
+            value: "1"
+          - name: HF_HUB_CACHE
+            value: /tmp/hf-cache
+          - name: VLLM_WORKER_MULTIPROC_METHOD
+            value: spawn
+          - name: VLLM_USE_RUST_FRONTEND
+            value: "1"
+          - name: OMP_NUM_THREADS
+            value: "1"
+          - name: PYTORCH_CUDA_ALLOC_CONF
+            value: expandable_segments:True
+        ports:
+          - containerPort: 8080
+            protocol: TCP
+        resources:
+          # memory sized for the ~20.5 GB host-RAM n-gram embedding offload
+          requests:
+            cpu: "8"
+            memory: 48Gi
+            nvidia.com/gpu: "2"
+          limits:
+            cpu: "16"
+            memory: 96Gi
+            nvidia.com/gpu: "2"
+        readinessProbe:
+          httpGet: { path: /v1/models, port: 8080 }
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 3
+        startupProbe:
+          httpGet: { path: /v1/models, port: 8080 }
+          initialDelaySeconds: 120
+          periodSeconds: 30
+          timeoutSeconds: 15
+          failureThreshold: 60
+        livenessProbe:
+          httpGet: { path: /v1/models, port: 8080 }
+          initialDelaySeconds: 180
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 2
+        volumeMounts:
+          - name: qwen4-35b-a3b
+            mountPath: /data
+            readOnly: true
+          - name: shm
+            mountPath: /dev/shm
+    volumes:
+      - name: qwen4-35b-a3b
+        persistentVolumeClaim:
+          claimName: qwen4-35b-a3b
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Gi
