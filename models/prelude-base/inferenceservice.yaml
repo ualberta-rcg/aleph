@@ -1,0 +1,177 @@
+# openeurollm/prelude-base — OpenEuroLLM Prelude 9B BASE (pretrained, not instruct)
+# model. Dense Qwen3-architecture decoder (36L, hidden 4096, GQA 32/8, head_dim 128,
+# vocab 262,145, untied embeddings), bf16, ~10T tokens, 35 languages. COMPLETIONS-ONLY:
+# no chat template, no safety filtering — the model "will simply continue the text".
+#
+# FULL NATIVE 262,144 CONTEXT (operator order 2026-12-04: "more context; whole GPU if
+# it helps"). Published config: max_position_embeddings 262144, rope_theta 20M,
+# rope_scaling null — RoPE preserved exactly, NO YaRN, no theta copied from old
+# experimental checkpoints (upstream-verified 2026-12-04).
+#
+# Memory math (1x WHOLE L40S, 46.07 GiB, util 0.90 -> ~41.5 GiB budget):
+#   weights ~18.4 GB bf16 + ~2.5 GB activations/CUDAGraphs -> ~20.6 GiB KV room.
+#   bf16 KV = 144 KiB/token (2 x 36L x 8 KV x 128 x 2B) -> only ~147K tokens.
+#   fp8 KV = 72 KiB/token (fleet-proven on qwen38/gemma-4-31b/qwen4-35b-a3b)
+#   -> ~293K-token pool = full 262,144 context + ~30K margin (1 seq at full ctx;
+#   shorter prompts share the pool, max-num-seqs 8).
+#
+# Image: vLLM v0.34.0, digest-pinned. The HF card requires vLLM >=0.33.0 (tokenizer /
+# transformers floor) — the fleet tag v0.32.0 is below it, and the operator rule allows
+# a specific newer pinned version (never `latest`). Arch itself is plain
+# Qwen3ForCausalLM (supported since 0.20.x) — no trust-remote-code needed.
+# Model revision pinned (verified config: Qwen3ForCausalLM, 262144, theta 20000000,
+# rope_scaling null).
+#
+# GPU: TP1 WHOLE device (nvidia.com/gpu: 1, NO gpumem) — the full-context KV budget
+# is what needs the whole card, not the weights. No TP flags, no
+# --disable-custom-all-reduce (TP1).
+#
+# Scale-to-zero (operator order 2026-12-04): min 0 / max 1.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: prelude-base
+  namespace: models
+  annotations:
+    autoscaling.knative.dev/scale-down-delay: "5m"
+    autoscaling.knative.dev/scale-to-zero-pod-retention-period: "15m"
+    autoscaling.knative.dev/initial-scale: "0"
+    serving.knative.dev/progress-deadline: "1200s"
+spec:
+  predictor:
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: node-role.kubernetes.io/control-plane
+                  operator: DoesNotExist
+    minReplicas: 0
+    maxReplicas: 1
+    scaleMetric: concurrency
+    scaleTarget: 8
+    timeout: 300
+    nodeSelector:
+      gpu: "on"
+    initContainers:
+      - name: setup
+        image: python:3.11-slim
+        env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: token
+          - name: HF_HUB_ENABLE_HF_TRANSFER
+            value: "1"
+        command: ["bash", "-c"]
+        args:
+          - |
+            set -e
+            VENV=/data/venv
+            if [ ! -d "$VENV/bin" ]; then
+                echo "Creating venv..."
+                python3 -m venv $VENV
+                $VENV/bin/pip install -U pip
+                $VENV/bin/pip install huggingface_hub hf_transfer
+                echo "venv ready."
+            else
+                echo "venv exists, skipping."
+            fi
+            if [ ! -f /data/model/config.json ]; then
+                echo "Downloading openeurollm/prelude-base @ e0166e2f (~19 GB, ungated) ..."
+                $VENV/bin/python3 -u <<'PY'
+            import os
+            from huggingface_hub import snapshot_download
+            snapshot_download(
+                repo_id="openeurollm/prelude-base",
+                revision="e0166e2f7bfdf83eec5c46f8004dd65c30003bb8",
+                local_dir="/data/model",
+                local_dir_use_symlinks=False,
+                token=os.environ.get("HF_TOKEN"),
+                ignore_patterns=["*.pt", "*.pth", "original/*", "*.gguf", "*.md"],
+            )
+            print("Download finished.", flush=True)
+            PY
+            else
+                echo "Weights already present."
+            fi
+            # Verify the staged config matches the pinned revision's published values
+            # (upstream-verified 2026-12-04) before marking setup complete.
+            python3 - <<'PY'
+            import json, sys
+            with open("/data/model/config.json") as f:
+                cfg = json.load(f)
+            checks = {
+                "architectures": cfg.get("architectures") == ["Qwen3ForCausalLM"],
+                "max_position_embeddings": cfg.get("max_position_embeddings") == 262144,
+                "rope_theta": cfg.get("rope_theta") == 20000000,
+                "rope_scaling_null": cfg.get("rope_scaling") is None,
+                "dtype_bfloat16": cfg.get("dtype") == "bfloat16",
+            }
+            bad = [k for k, ok in checks.items() if not ok]
+            if bad:
+                print("CONFIG VERIFICATION FAILED:", bad, file=sys.stderr)
+                sys.exit(1)
+            print("Config verified: Qwen3ForCausalLM, 262144 ctx, theta 20M, no rope_scaling, bf16.")
+            PY
+        resources:
+          requests: { cpu: "4", memory: 8Gi }
+        volumeMounts:
+          - { name: prelude-base, mountPath: /data }
+    containers:
+      - name: kserve-container
+        image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+        command: ["vllm"]
+        args:
+          - serve
+          - /data/model
+          - --served-model-name=prelude-base
+          - --port=8080
+          # FULL native context (published config; RoPE untouched, no YaRN)
+          - --max-model-len=262144
+          - --dtype=bfloat16
+          # fp8 KV halves KV/token (144 -> 72 KiB) — full 256K fits the whole card
+          - --kv-cache-dtype=fp8
+          - --gpu-memory-utilization=0.90
+          - --max-num-seqs=8
+          - --enable-prefix-caching
+        env:
+          - { name: HF_HUB_OFFLINE, value: "1" }
+          - { name: VLLM_WORKER_MULTIPROC_METHOD, value: spawn }
+          - { name: OMP_NUM_THREADS, value: "1" }
+        ports:
+          - { containerPort: 8080, protocol: TCP }
+        resources:
+          # WHOLE device (no gpumem): the full-256K fp8 KV pool needs the card
+          requests:
+            cpu: "4"
+            memory: 16Gi
+            nvidia.com/gpu: "1"
+          limits:
+            cpu: "8"
+            memory: 32Gi
+            nvidia.com/gpu: "1"
+        readinessProbe:
+          httpGet: { path: /v1/models, port: 8080 }
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 3
+        startupProbe:
+          httpGet: { path: /v1/models, port: 8080 }
+          initialDelaySeconds: 90
+          periodSeconds: 20
+          timeoutSeconds: 15
+          failureThreshold: 60
+        livenessProbe:
+          httpGet: { path: /v1/models, port: 8080 }
+          initialDelaySeconds: 180
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 2
+        volumeMounts:
+          - { name: prelude-base, mountPath: /data, readOnly: true }
+    volumes:
+      - name: prelude-base
+        persistentVolumeClaim:
+          claimName: prelude-base

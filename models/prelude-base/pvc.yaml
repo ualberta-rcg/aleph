@@ -1,0 +1,15 @@
+# openeurollm/prelude-base — 9B dense bf16 checkpoint (~18-19 GB safetensors) persists
+# on NFS (nfs-models SC) so restarts, wake-from-zero and redeploys skip the re-download.
+# Staged by the ISVC initContainer (gemma-4 venv-on-PVC pattern). Pad ~19 GB -> 40 Gi.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prelude-base
+  namespace: models
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: nfs-models
+  resources:
+    requests:
+      storage: 40Gi

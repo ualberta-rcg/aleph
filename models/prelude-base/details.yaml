@@ -1,0 +1,116 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prelude-base-details
+  namespace: models
+  labels:
+    model-details: "true"
+data:
+  details.json: |
+    {
+      "id": "prelude-base",
+      "status": "production",
+      "type": "completions",
+      "endpoints": {
+        "primary": "/v1/completions",
+        "health": "/v1/models"
+      },
+      "routing": {
+        "k8s_name": "prelude-base",
+        "serialize": false,
+        "no_stream": true,
+        "upstream_model_id": null
+      },
+      "limits": {
+        "context_window": 262144,
+        "max_completion_tokens": 8192
+      },
+      "scaling": {
+        "scale_to_zero": true,
+        "min_replicas": 0,
+        "cold_start_estimate": "3-5 minutes",
+        "idle_retention": "15m"
+      },
+      "behavior": {
+        "supports_vision": false,
+        "supports_tools": false,
+        "supports_system_prompt": false,
+        "reasoning_model": false,
+        "strips_thinking": false
+      },
+      "param_translation": {
+        "thinking": {
+          "mode": "none"
+        }
+      },
+      "defaults": {},
+      "custom_params": {
+        "passthrough": true
+      },
+      "schema_version": 2,
+      "input_map": {
+        "prompt": {
+          "type": "string",
+          "required": true,
+          "description": "Text to continue. BASE model: no instructions, no chat formatting — it simply continues the text"
+        },
+        "max_tokens": {
+          "type": "integer",
+          "required": false,
+          "default": 256,
+          "max": 8192,
+          "description": "Maximum tokens to generate"
+        },
+        "temperature": {
+          "type": "float",
+          "required": false,
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "description": "Sampling temperature"
+        },
+        "top_p": {
+          "type": "float",
+          "required": false,
+          "default": 1.0,
+          "description": "Nucleus sampling threshold"
+        },
+        "top_k": {
+          "type": "integer",
+          "required": false,
+          "description": "Top-k sampling"
+        },
+        "stop": {
+          "type": "array",
+          "required": false,
+          "description": "Stop sequences (up to 4)"
+        },
+        "stream": {
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Ignored: the gateway's completions path is buffered — requests return a single JSON response"
+        }
+      },
+      "output_map": {
+        "id": {"type": "string", "description": "Completion ID"},
+        "object": {"type": "string", "description": "\"text_completion\""},
+        "model": {"type": "string", "description": "Model name (prelude-base)"},
+        "choices": {"type": "array", "items": {"text": "string", "index": "int", "finish_reason": "string"}, "description": "Continued text"},
+        "usage": {"type": "object", "description": "Token usage (prompt_tokens, completion_tokens, total_tokens)"}
+      },
+      "catalog": {
+        "description_short": "OpenEuroLLM Prelude 9B base model — EU-built multilingual foundation model, completions-only",
+        "description": "OpenEuroLLM Prelude 9B: the first model of the EU-funded OpenEuroLLM family (Digital Europe Programme). Dense 9B decoder (Qwen3 architecture) pretrained on ~10T tokens across 35 languages (80% English/math/code). BASE / pretrained — NOT instruction-tuned and NOT safety-filtered: given any prompt it will simply continue the text. Intended as a research and fine-tuning foundation, not a chatbot. Completions-only API (POST /v1/completions with {prompt, max_tokens, temperature}); no chat, tools, or vision. Deployed at the FULL native 262,144-token context on a whole GPU with fp8 KV — but note the model was trained at 4K: mid-context retrieval quality degrades sharply beyond ~32K tokens (measured: start-marker only at 32K, none at 64K+), so long context gives capacity, not guaranteed recall. Strongest in English; hallucination- and bias-prone; knowledge cutoff end of 2025. Apache-2.0, all training logs/checkpoints open.",
+        "owned_by": "OpenEuroLLM",
+        "source": "openeurollm/prelude-base",
+        "source_url": "https://huggingface.co/openeurollm/prelude-base",
+        "license": "Apache-2.0",
+        "parameters": "9B",
+        "precision": "bfloat16",
+        "framework": "vllm",
+        "domain": "nlp",
+        "subdomain": "foundation-model",
+        "tags": ["completions", "base-model", "multilingual", "european", "open-data"]
+      }
+    }

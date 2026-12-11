@@ -2,6 +2,17 @@
 
 Verified on the HAMi test cluster (control-plane + GPU workers). Newest first.
 
+## 2026-12-04 (later) — prelude-base deployed (full native 256K context, completions-only base model) + qwen4-35b-a3b promoted to always-on
+
+**What:**
+- **`prelude-base`** (`openeurollm/prelude-base`, `models/prelude-base/`): OpenEuroLLM Prelude 9B **base** (pretrained, not instruct) model — dense Qwen3 arch (36L, hidden 4096, GQA 32/8, vocab 262,145, untied embeddings), bf16, ~10T tokens, 35 languages, Apache-2.0. **Completions-only** (`type: "completions"`, `POST /v1/completions`; no chat template — chat requests 400; the gateway's completions catch-all is buffered so the card sets `no_stream: true`).
+  - **Full native 262,144-token context** (operator order: "more context; whole GPU if it helps"): published RoPE preserved exactly (rope_theta 20M, no scaling, **no YaRN** — upstream-verified instruction), model revision pinned to `e0166e2f7bfdf83eec5c46f8004dd65c30003bb8`, and the init container **asserts the staged config** (Qwen3ForCausalLM / 262144 / theta 20M / rope_scaling null / bf16) before completing.
+  - **TP1 whole L40S + fp8 KV**: bf16 KV (144 KiB/token) caps at ~147K on one card; fp8 KV (72 KiB/token, fleet-proven) gives a **296,960-token pool = 1.13× at full 262,144 ctx** (measured). Weights 17.04 GiB (31 s load). vLLM **v0.34.0 digest-pinned** (`sha256:20fdb089…`) — the HF card requires ≥0.33.0 and the fleet tag v0.32.0 is below it (arch is plain Qwen3ForCausalLM, supported since 0.20.x; the floor is the tokenizer requirement).
+  - Scale-to-zero min 0 / max 1 (operator order).
+- **`qwen4-35b-a3b` promoted to always-on** (operator order): minReplicas 0 → **1** (max stays 1 — no pending-replica risk; pins the 2 whole cards on rack16-11). ISVC + card scaling blocks updated; deployed via the guarded delete + re-apply; verified warm and serving post-change.
+
+**Validation (prelude-base):** battery **18 PASS / 3 EXP / 0 FAIL / 0 SKIP** of 21 (in-pod keyless) — wake, coherent French continuation, temp-0 determinism, stop/truncation, 8192 cap, usage+echo, buffered-stream contract, **escalating context capacity probes (~32k/64k/128k/~256k: all 200 with correct token accounting)**, chat→400 and bad-model→404 guards, catalog (ctx 262144, not in default chat list), 8×~2k burst (1.8 s), sustained 20-mix, engine alive after stress; **0 OOM/EngineDead, 0 restarts**. **Measured retrieval-quality curve** (ALEPH marker recall, reported not asserted): 1/3 (start only) at ~32k, **0/3 at 64k+** — the model (trained at 4K) provides long-context *capacity*, not mid-context recall; documented in the card, README and battery output. Settings iteration during deploy: battery expectation errors fixed (resources block and SSE streaming are chat-path features, not completions catch-all features) and context-probe token thresholds recalibrated; the live card briefly held a stale ctx 32768 during the config swap (re-applied). **Clean delete + repo-file redeploy proof passed** (battery re-run incl. wake-from-zero). Operational findings recorded in the model CLAUDE.md: the gateway's internal wake goes stale after a quick ISVC delete/recreate (fixed by a direct knative-local-gateway activation poke), and a pod deleted mid-image-pull drains on its own (~8 min, no force-delete needed).
+
 ## 2026-12-04 — qwen4-35b-a3b deployed (first Qwen4-family model: hybrid-attention MoE VLM on the dedicated qwen4 vLLM image)
 
 **What:** `Qwen/Qwen4-35B-A3B-FP8` live as a scale-to-zero chat model (`models/qwen4-35b-a3b/`):

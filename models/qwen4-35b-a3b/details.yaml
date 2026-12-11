@@ -26,9 +26,9 @@ data:
         "max_completion_tokens": 131072
       },
       "scaling": {
-        "scale_to_zero": true,
-        "min_replicas": 0,
-        "cold_start_estimate": "5-10 minutes",
+        "scale_to_zero": false,
+        "min_replicas": 1,
+        "cold_start_estimate": "Always on",
         "idle_retention": "15m"
       },
       "behavior": {

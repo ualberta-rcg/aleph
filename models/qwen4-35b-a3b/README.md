@@ -58,7 +58,7 @@ curl -s "$GW_URL/v1/chat/completions" -H "Authorization: Bearer $TYK_KEY" \
   backend), `--attention-config.indexer_kv_dtype fp8`, MTP speculative (3 tokens),
   qwen4 tool + reasoning parsers, `--trust-remote-code`, `--max-model-len 524288`,
   max-num-seqs 16, prefix caching, image 32 / video 8.
-- Scale-to-zero: min 0 / max 1, idle retention 15m. First deploy: ~57 GB download.
+- Always-on (operator order 2026-12-04): min 1 / max 1, idle retention 15m. First deploy: ~57 GB download.
 - Resources: cpu 8/16, memory 48Gi/96Gi (20.5 GB host-RAM n-gram offload), shm 16Gi.
 
 ## Files
