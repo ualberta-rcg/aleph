@@ -1,54 +1,59 @@
 # Gemma 4 26B A4B
 
-Google **Gemma 4 26B A4B** — a multimodal MoE (25.2B total / 3.8B active, FP8). Text + image
-input, configurable thinking, native tool calling. Served on a single L40S.
+Google **Gemma 4 26B A4B** (`google/gemma-4-26B-A4B-it`, Apache-2.0) — multimodal sparse MoE (25.2B total / 3.8B active, 128 experts, on-the-fly FP8) with text + image input, toggle thinking (`enable_thinking`), and native tool calling (`gemma4`) on 1× L40S.
 
-## What it does
-- **Vision**: text + image (up to 16 images/prompt). Use base64-inline images (the cluster
-  can't fetch external URLs).
-- **Reasoning**: binary thinking via `enable_thinking` (toggle). `reasoning_effort: medium/high`
-  → on; `none` → off.
-- **Tool calling**: native gemma4 function calling.
-- **Context**: 256K native, deployed at 131,072.
+## Serving Config
 
-## Thinking, through the gateway
-Managed-thinking (**toggle** mode):
-- **ON** (`reasoning_effort: medium/high`, Anthropic `thinking: enabled`) → chain-of-thought in
-  the **`reasoning`** field (OpenAI) / a **`thinking`** block (Anthropic).
-- **OFF** (`reasoning_effort: none`) → no reasoning + `max_tokens` capped (2048).
-- gemma-4 activates thinking via `chat_template_kwargs.enable_thinking`, **not** `reasoning_effort`
-  directly — the gateway maps effort → `enable_thinking` (sending raw `reasoning_effort` yields no
-  thinking trace; that was the original bug).
+| Setting | Value |
+|---|---|
+| Engine | `vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1` |
+| GPU Layout | 1× L40S whole device (`tensor-parallel-size=1`, no `gpumem`) |
+| Context / Output | `131,072` ctx (256K native) / `8,192` max completion (`2,048` when thinking OFF) |
+| Memory & Batching | `--quantization fp8`, `--kv-cache-dtype fp8`, `--gpu-memory-utilization 0.88`, `--max-num-seqs 8`, `--max-num-batched-tokens 4096`, `--enable-prefix-caching`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` |
+| Multimodal & Parsers | `--limit-mm-per-prompt '{"image": 16}'` (base64 inline), `--reasoning-parser gemma4`, `--enable-auto-tool-choice`, `--tool-call-parser gemma4` |
+| Scaling | Always-on (`minReplicas: 1`, `maxReplicas: 4`, `scaleTarget: 8`) |
+| Probes | `livenessProbe`: `15s × 2` (`initialDelaySeconds: 120`); `startupProbe`: `30s × 40` |
 
-## Call it
+## Files
+
+| File | Purpose |
+|---|---|
+| `pvc.yaml` | 60 GiB RWX `nfs-models` PVC (`gemma-4-26b-a4b-data`) for weights (`/data/model`) and helper venv (`/data/venv`) |
+| `inferenceservice.yaml` | KServe InferenceService (initContainer weight download + vLLM v0.34.0 TP1 server) |
+| `details.yaml` | Gateway v2 model card ConfigMap (`gemma-4-26b-a4b-details`, `mode: "api"`) |
+| `test.py` | 36-check authenticated gateway battery (vision, tools + continuation, thinking, Anthropic parity, `prompt_logprobs` smoke) |
+| `README.md` | Deployment guide and runtime reference |
+| `CLAUDE.md` | Operational notes, measured startup metrics, and incident history |
+
+## Deploy
+
+Apply each file separately (for updates, `kubectl delete isvc gemma-4-26b-a4b -n models`, wait for the old pod/revision to clear, and re-apply — never `kubectl patch`, never delete the PVC):
+
 ```bash
-# OpenAI — vision + reasoning
-curl $GW/v1/chat/completions -d '{"model":"gemma-4-26b-a4b","reasoning_effort":"high","max_tokens":16000,
-  "messages":[{"role":"user","content":[
-    {"type":"text","text":"What is in this image?"},
-    {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}]}]}'
-# Anthropic — thinking on
-curl $GW/v1/messages -d '{"model":"gemma-4-26b-a4b","max_tokens":16000,
-  "messages":[{"role":"user","content":"Design a REST API for a todo app."}],
-  "thinking":{"type":"enabled","budget_tokens":8000}}'
+kubectl apply -f models/gemma-4-26b-a4b/pvc.yaml
+kubectl apply -f models/gemma-4-26b-a4b/inferenceservice.yaml
+kubectl apply -f models/gemma-4-26b-a4b/details.yaml
 ```
 
-## Resources
-- 1× L40S (FP8, ~25 GB weights), TP1, `vllm/vllm-openai:v0.20.2`, gemma4 reasoning + tool parsers.
-- Scale-to-zero: 15-min idle retention, wake-on-demand; cold start ~3 min.
+## Verify at Startup
+
+Check predictor pod logs (`kserve-container`) for:
+- `Using AttentionBackendEnum.TRITON_ATTN backend` (heterogeneous `head_dim` 256/512 on SM89), `CutlassFP8ScaledMMLinearKernel`, `TRITON Fp8 MoE`, `FlashInfer` top-p/top-k sampling
+- `Model loading took ~25.65 GiB memory` (~`67.5 s` NFS load, online FP8 quant ~`1.1 s`)
+- `Available KV cache memory: ~12.48 GiB` → `GPU KV cache size: ~702,048 tokens` (`5.36×` concurrency at `131,072` ctx)
+- `enable_prefix_caching=True`, `init engine ... took ~80 s`, and `Application startup complete.`
 
 ## Testing
-The 33-check vision battery runs inside the gateway pod (first check wakes a scaled-to-zero model):
+
 ```bash
-# External via gateway VIP + Tyk auth (preferred)
-GW_URL=http://<GATEWAY_VIP> TYK_KEY=<key> python3 models/gemma-4-26b-a4b/test.py
-
-# Or inside the gateway pod (no auth)
-cat models/gemma-4-26b-a4b/test.py | kubectl exec -i -n models deploy/model-gateway -c gateway -- python3 -
+GW_URL=https://<aleph-host> TYK_KEY="$TYK_KEY" \
+  python3 models/gemma-4-26b-a4b/test.py
 ```
-Last run (2026-06-18): **31 PASS / 2 EXP / 0 FAIL** — image vision works, tools (gemma4 parser),
-managed thinking ON/OFF/budget/stream, answer/finish_reason/model-echo/truncation assertions,
-Anthropic parity, guardrails.
 
-## Source
-[HuggingFace: google/gemma-4-26B-A4B-it](https://huggingface.co/google/gemma-4-26B-A4B-it) · Apache-2.0
+Last verified run (2026-12-11, authenticated edge): **34 PASS / 2 EXP / 0 FAIL / 0 SKIP of 36** — always-on ready, streaming, single + multi-image vision, tools + multi-turn continuation, managed thinking ON/OFF/budget/stream with answer assertions, meta-tasks, Anthropic `/v1/messages` + `count_tokens` parity, `/v1/completions` `prompt_logprobs` smoke (`200` in `0.1s`), and guardrails.
+
+## Thinking Mode & Quirks
+
+- **Binary toggle** via gateway `param_translation.thinking` (`chat_template_kwargs.enable_thinking`): default **ON** (exposes `reasoning`), OFF (`reasoning_effort: "none"` or Anthropic `thinking.type: "disabled"`) suppresses reasoning and caps `max_tokens` to `2048`. Sending raw `reasoning_effort` without the card's `enable_thinking` translation yields no trace.
+- **Vision**: supports up to 16 inline base64 images per prompt (external URLs are not fetched from compute nodes).
+- **`/v1/completions` `prompt_logprobs` (`echo=true, logprobs=1`)**: handled cleanly on vLLM `v0.34.0` (`util 0.88`, `fp8` KV, `max-num-batched-tokens=4096`); previously OOM-crashed `v0.20.2` at `util 0.92`.

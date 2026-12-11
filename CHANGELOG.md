@@ -2,6 +2,17 @@
 
 Verified on the HAMi test cluster (control-plane + GPU workers). Newest first.
 
+## 2026-12-11 — gemma-4-26b-a4b upgraded to vLLM v0.34.0 + hardened (fixes `prompt_logprobs` CUDA OOM)
+
+**What:** upgraded `models/gemma-4-26b-a4b/` from `vllm/vllm-openai:v0.20.2` to digest-pinned `vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1` via clean `kubectl delete isvc gemma-4-26b-a4b` + per-file re-apply (PVC `gemma-4-26b-a4b-data` preserved; always-on `minReplicas: 1`, `maxReplicas: 4`, `scaleTarget: 8` unchanged).
+- **Why**: `/v1/completions` `prompt_logprobs` (`echo=true, logprobs=1`) against Gemma 4's 262,144-token vocab hit unchunked fp32 `logits.log_softmax` in `v0.20.2` (`_get_prompt_logprobs_dict` → `compute_logprobs`), causing `torch.OutOfMemoryError` / `EngineDeadError` at `--gpu-memory-utilization=0.92`.
+- **Manifest hardening (`models/gemma-4-26b-a4b/inferenceservice.yaml`)**: `--gpu-memory-utilization` `0.92` → `0.88`, added `--kv-cache-dtype fp8`, `--enable-prefix-caching`, `HF_HUB_OFFLINE=1`, `OMP_NUM_THREADS=1`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, and tightened `livenessProbe` (`15s × 2`).
+- **Card, battery & docs**: added `"mode": "api"` and updated vLLM version in `details.yaml`; expanded `test.py` to 36 checks (always-on ready, single + multi-image vision, nonzero exit on FAIL/ERR, reasoning answer assertions, multi-turn OAI/Anthropic tool continuation, Anthropic `count_tokens` + stop/max_tokens parity, `/v1/completions` `prompt_logprobs` smoke); refreshed `README.md` and `CLAUDE.md`.
+
+**Validation (2026-12-11):**
+- Startup (1× L40S): `TRITON_ATTN` (heterogeneous 256/512 heads on SM89) + `CutlassFP8` + `TRITON` Fp8 MoE + `FlashInfer` sampling; weights `25.65 GiB` (`67.5 s` NFS load, online FP8 quant `1.13 s`, init skipped download); `Available KV cache: 12.48 GiB` → **`702,048` tokens (`5.36×` @ `131,072` ctx)**, `enable_prefix_caching=True`, engine init `80.25 s` (`torch.compile` `39.66 s`).
+- Authenticated edge `test.py`: **34 PASS / 2 EXP / 0 FAIL / 0 SKIP of 36**; 0 OOMs, 0 container restarts.
+
 ## 2026-12-10 — qwen35-122b upgraded to vLLM v0.32.0 + hardened (fixes `prompt_logprobs` CUDA OOM)
 
 **What:** upgraded `models/qwen35-122b/` from `vllm/vllm-openai:v0.20.2` to digest-pinned `vllm/vllm-openai:v0.32.0@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34` via clean `kubectl delete isvc qwen35-122b` + per-file re-apply (PVC `qwen35-122b` preserved; always-on `minReplicas: 1`, `maxReplicas: 1` unchanged).

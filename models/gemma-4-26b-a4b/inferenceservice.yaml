@@ -92,7 +92,7 @@ spec:
             mountPath: /data
     containers:
       - name: kserve-container
-        image: vllm/vllm-openai:v0.20.2
+        image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
         command:
           - vllm
         args:
@@ -108,9 +108,12 @@ spec:
           - "131072"
           - --quantization
           - fp8
+          - --kv-cache-dtype
+          - fp8
           - --gpu-memory-utilization
-          - "0.92"
+          - "0.88"
           - --trust-remote-code
+          - --enable-prefix-caching
           - --enable-auto-tool-choice
           - --tool-call-parser
           - gemma4
@@ -123,10 +126,16 @@ spec:
           - --max-num-batched-tokens
           - "4096"
         env:
+          - name: HF_HUB_OFFLINE
+            value: "1"
           - name: HF_HUB_CACHE
             value: /tmp/hf-cache
           - name: VLLM_WORKER_MULTIPROC_METHOD
             value: spawn
+          - name: OMP_NUM_THREADS
+            value: "1"
+          - name: PYTORCH_CUDA_ALLOC_CONF
+            value: expandable_segments:True
         ports:
           - containerPort: 8080
             protocol: TCP
@@ -159,9 +168,9 @@ spec:
             path: /v1/models
             port: 8080
           initialDelaySeconds: 120
-          periodSeconds: 30
+          periodSeconds: 15
           timeoutSeconds: 10
-          failureThreshold: 3
+          failureThreshold: 2
         volumeMounts:
           - name: gemma-4-26b-a4b-data
             mountPath: /data

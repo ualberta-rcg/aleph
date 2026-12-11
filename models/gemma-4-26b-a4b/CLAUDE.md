@@ -1,128 +1,58 @@
-# Gemma 4 26B A4B — Model Context
+# Gemma 4 26B A4B — Operational Notes
 
-## What This Model Does
+## Identity
+- **Model**: `google/gemma-4-26B-A4B-it` (25.2B total / 3.8B active sparse MoE, 128 experts, 8 routed + 1 shared; hybrid sliding-window `head_dim=256` + global `head_dim=512` attention; vocab 262,144; multimodal text+image; Apache-2.0)
+- **Type**: Chat (`mode: "api"`, reasoning + vision + native tool calling)
+- **Framework**: `vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1`, TP=1
+- **Source**: https://huggingface.co/google/gemma-4-26B-A4B-it
 
-Google Gemma 4 26B A4B MoE instruction-tuned model. 25.2B total params, 3.8B active (128 experts, 8 active + 1 shared). Configurable thinking mode, multimodal (text+image+video), 256K native context (deployed at 131K), native function calling. FP8 quantization. Hybrid attention with sliding window + global layers. 1x L40S GPU.
-
-## Source Repo
-
-**HuggingFace**: [google/gemma-4-26B-A4B-it](https://huggingface.co/google/gemma-4-26B-A4B-it)
-
-Key recommendations from source:
-- **Sampling**: temperature=1.0, top_p=0.95, top_k=64 (standardized across all use cases)
-- **Thinking mode**: Enabled by `<|think|>` token in system prompt; parsed via `<|channel>thought\n` blocks
-- **Context length**: 256K tokens for 26B A4B model (we deploy at 131K for VRAM safety)
-- **Image processing**: Place images before text in prompts for best performance
-- **Image token budgets**: 70/140/280/560/1120 per image (variable resolution)
-- **License**: Apache 2.0
-
-## vLLM Deployment — HF Recommendations vs Our Config
-
-**HF recommended inference:**
-```python
-# Transformers (not vLLM)
-model = AutoModelForCausalLM.from_pretrained("google/gemma-4-26B-A4B-it", dtype="auto", device_map="auto")
-# or for image processing:
-model = AutoModelForMultimodalLM.from_pretrained("google/gemma-4-26B-A4B-it", dtype="auto", device_map="auto")
+## Current vLLM Config (Hardened 2026-12-11)
 ```
-
-Note: Gemma 4 IS natively supported in vLLM v0.20.2+ as `Gemma4ForConditionalGeneration` — no longer needs the Transformers fallback.
-
-**What we have vs what's recommended:**
-| Setting | Our Config | Notes |
-|---------|-----------|-------|
-| quantization | fp8 | Required — BF16 weights (~50GB) won't fit on 1x L40S |
-| max-model-len | 131072 | Half of 256K native. Safe for 1x L40S with ~17GB KV room |
-| enforce-eager | **removed** | Was disabling flash attention. Now enabled by default. |
-| limit-mm-per-prompt | {"image": 16} | Up to 16 images. v0.20.2 expects JSON format |
-| max-num-seqs | 8 | MoE with 3.8B active params handles concurrency well |
-| gpu-memory-utilization | 0.92 | Standard |
-| tool-call-parser | gemma4 | Correct for Gemma 4 |
-| reasoning-parser | gemma4 | Correct for Gemma 4 thinking mode |
-| vLLM version | v0.20.2 | Native Gemma4 support with gemma4 tool/reasoning parsers |
-| max-num-batched-tokens | 4096 | Required for multimodal (max_tokens_per_mm_item=2496) |
-| tensor-parallel-size | 1 | Single GPU — correct |
-
-## How The Server Works
-
-- **Pattern**: vLLM via image-native binary (no venv needed for serving)
-- **Container**: `vllm/vllm-openai:v0.20.2` — uses image's built-in vllm directly
-- **Init container**: Creates lightweight venv (huggingface_hub only) + downloads weights (both idempotent)
-- **PVC layout**: `/data/venv/` (download deps only) + `/data/model/` (weights)
-- **Startup**: ~3 minutes (weight loading from NFS ~68s, torch compile ~53s, CUDA graphs ~4s)
-- **Health**: vLLM's built-in `/v1/models` endpoint
-- **Shared memory**: 8Gi emptyDir at `/dev/shm`
-- **VLLM_WORKER_MULTIPROC_METHOD**: spawn
-
-## GPU Memory Budget (1x L40S 46GB)
-
-- FP8 weights: ~25 GB
-- Available at 0.92 util: ~42.3 GB
-- Remaining for KV/activations: ~17 GB
-- Hybrid attention (sliding window 1024 + global) bounds KV cache
-- 16 images at 280 tokens each = 4,480 tokens — well within budget
-
-## Gateway Integration
-
-- **ISVC name**: `gemma-4-26b-a4b` (matches API id, no ISVC_NAME_MAP entry)
-- **MODEL_TYPE**: chat
-- **CONTEXT_WINDOW**: 131072 (matches deployment)
-- **MODEL_MAX_TOKENS**: 8000
-- **REASONING_MODELS**: yes — gateway enables thinking by default, disables for meta-tasks
-- **KSERVE_CUSTOM_MODELS**: yes — uses `/v1/` prefix
-- **GPU_MODELS**: yes
-
-## Deploy / Update / Test
-
-```bash
-# Deploy (first time or force update)
-kubectl apply --server-side --force-conflicts -k models/gemma-4-26b-a4b/
-
-# Check status
-kubectl get pods -n models -l serving.kserve.io/inferenceservice=gemma-4-26b-a4b
-
-# Logs
-kubectl logs -n models -l serving.kserve.io/inferenceservice=gemma-4-26b-a4b -c kserve-container -f
-
-# Logs (init container)
-kubectl logs -n models -l serving.kserve.io/inferenceservice=gemma-4-26b-a4b -c setup -f
-
-# Test (internal)
-curl http://gemma-4-26b-a4b-predictor.models.svc.cluster.local:8080/v1/chat/completions \
-  -d '{"model":"gemma-4-26b-a4b","messages":[{"role":"user","content":"Hello"}],"max_tokens":50}'
-
-# Test externally via gateway VIP + Tyk auth
-GW_URL=http://<GATEWAY_VIP> TYK_KEY=<key> python3 models/gemma-4-26b-a4b/test.py
-
-# Or a direct chat request through the gateway VIP
-curl -X POST http://<GATEWAY_VIP>/v1/chat/completions \
-  -H "Authorization: Bearer <key>" -H "Content-Type: application/json" \
-  -d '{"model":"gemma-4-26b-a4b","messages":[{"role":"user","content":"Hello"}],"max_tokens":50}'
+vllm serve /data/model
+  --served-model-name gemma-4-26b-a4b
+  --port 8080
+  --tensor-parallel-size 1
+  --max-model-len 131072
+  --quantization fp8
+  --kv-cache-dtype fp8
+  --gpu-memory-utilization 0.88
+  --trust-remote-code
+  --enable-prefix-caching
+  --enable-auto-tool-choice
+  --tool-call-parser gemma4
+  --reasoning-parser gemma4
+  --limit-mm-per-prompt '{"image": 16}'
+  --max-num-seqs 8
+  --max-num-batched-tokens 4096
 ```
+Env: `HF_HUB_OFFLINE=1`, `HF_HUB_CACHE=/tmp/hf-cache`, `VLLM_WORKER_MULTIPROC_METHOD=spawn`, `OMP_NUM_THREADS=1`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
 
-## Outstanding Issues
+*(Note: vLLM `v0.34.0` logs a benign deprecation notice suggesting `--quantization fp8_per_tensor` instead of `fp8` for online quantization; `fp8` works cleanly and maps to `Fp8PerTensorOnlineLinearMethod`.)*
 
-1. **PVC has old venv with vllm 0.9.2**: The `/data/venv/` on PVC still has the old vllm install from when the init container built it. Not used by the main container (uses image-native vllm), but wastes ~5 GB on the PVC. Can be cleaned up with `rm -rf /data/venv` from a debug pod if space is needed.
+## Measured Startup Metrics (2026-12-11, vLLM v0.34.0 on 1× L40S)
+- **Init container**: skips venv + weight download in seconds when PVC `gemma-4-26b-a4b-data` already holds `/data/model` (~48.1 GiB across 2 safetensors shards).
+- **Backends**: `TRITON_ATTN` (auto-selected on SM89 for heterogeneous 256/512 head dims — cleanly avoids the B300/SM10.3 TRTLLM-GEN `v0.34.0` issue `#68523`), `CutlassFP8ScaledMMLinearKernel`, `TRITON` Fp8 MoE, `FlashInfer` top-p/top-k sampling.
+- **Model loading**: `25.65 GiB` GPU memory in `67.5 s` (NFS4 read; online FP8 quantization `1.13 s`; multimodal warmup `37.8 s`).
+- **KV cache & headroom**: `Available KV cache memory: 12.48 GiB` → **`702,048` tokens (`5.36×` concurrency at `131,072` ctx)**, `enable_prefix_caching=True`, ~`5.3 GiB` free VRAM headroom per 48 GB L40S.
+- **Engine init**: `80.25 s` (`torch.compile`: `39.66 s`; CUDA graphs: `2 s`, `0.02 GiB`).
 
-## Gateway integration & test (2026-06-18)
+## Resources & Scaling
+- **GPU**: 1× L40S whole device (`nvidia.com/gpu: "1"` in both `requests` and `limits`, NO `nvidia.com/gpumem`).
+- **CPU / RAM / SHM**: `4/8` CPU, `32Gi/48Gi` RAM, `8Gi` memory-backed `/dev/shm`.
+- **Scaling**: Always-on (`minReplicas: 1`, `maxReplicas: 4`, `scaleTarget: 8`, `timeout: 300`).
+- **Probes**: `livenessProbe` tightened to `15s × 2` (`initialDelaySeconds: 120`); `readinessProbe` `10s × 3`; `startupProbe` `30s × 40`.
 
-- Card `details.yaml`: Template A, `schema_version: 2`, thinking **`mode: toggle`** (was `effort`
-  — wrong: gemma-4 activates thinking via `chat_template_kwargs.enable_thinking`, not
-  `reasoning_effort`, which yields no trace). `strips_thinking: false`, `off_max_tokens: 2048`.
-- **Managed thinking** — ON (medium/high) exposes the **`reasoning`** field (Anthropic: `thinking`
-  block); OFF (`reasoning_effort: none`) → `enable_thinking: false`, no reasoning + capped tokens.
-- vLLM v0.20.2 emits reasoning in **`reasoning`** (not `reasoning_content`); the gemma4 parser
-  separates it only when `enable_thinking` is true.
-- Test: 32-check vision-variant battery (image must work, not be rejected). Last run
-  **30 pass / 2 expected / 0 fail**.
+## Operational History & Lessons Learned
+- **2026-06-18**: Standardized v2 card (`mode: toggle` — Gemma 4 activates thinking via `chat_template_kwargs.enable_thinking`, not raw `reasoning_effort`) and image-native vLLM serving with idempotent venv-on-PVC download initContainer.
+- **2026-12-11 (`prompt_logprobs` CUDA OOM fix → vLLM `v0.34.0` upgrade)**:
+  - **Root cause on `v0.20.2`**: `/v1/completions` `prompt_logprobs` (`echo=true, logprobs=1`) against Gemma 4's 262,144-token vocab hit unchunked fp32 `logits.log_softmax` (`_get_prompt_logprobs_dict` → `compute_logprobs`), spiking 1.03 GiB+ when `--gpu-memory-utilization=0.92` left only 1.13 GiB free (776 MiB fragmented) and killing `EngineCore` (`EngineDeadError`).
+  - **Fix**: Clean delete + recreate of `isvc/gemma-4-26b-a4b` (PVC `gemma-4-26b-a4b-data` preserved) on digest-pinned `vllm/vllm-openai:v0.34.0` with `--gpu-memory-utilization 0.88`, `--kv-cache-dtype fp8`, `--enable-prefix-caching`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, `HF_HUB_OFFLINE=1`, `OMP_NUM_THREADS=1`, and tightened `livenessProbe` (`15s × 2`).
+  - **Validation (2026-12-11)**: Authenticated edge `test.py` **34 PASS / 2 EXP / 0 FAIL / 0 SKIP of 36** (vision single + multi-image, tools + multi-turn continuation, thinking ON/OFF/budget/stream with answer assertions, meta-tasks, Anthropic `/v1/messages` + `count_tokens` parity, `/v1/completions` `prompt_logprobs` smoke `200` in `0.1s`, guardrails); 0 OOMs, 0 restarts.
 
 ## Files
-
-| File | Purpose |
-|------|---------|
-| `details.yaml` | ConfigMap with model metadata |
-| `inferenceservice.yaml` | ISVC spec: init container (downloads only) + vLLM container + PVC + shared memory |
-| `kustomization.yaml` | Kustomize resources |
-| `pvc.yaml` | Dedicated PVC (gemma-4-26b-a4b-data, 60Gi NFS) |
-
-**IMPORTANT: When changing this model's deployment config (inferenceservice.yaml), update details.yaml to match.**
+- `pvc.yaml` — 60 GiB RWX `nfs-models` PVC (`gemma-4-26b-a4b-data`)
+- `inferenceservice.yaml` — KServe ISVC (`vllm v0.34.0`, TP1 whole GPU, always-on `min1/max4`)
+- `details.yaml` — v2 gateway card ConfigMap (`mode: "api"`)
+- `test.py` — 36-check authenticated public-edge vision + reasoning battery
+- `README.md` — deploy & usage guide
+- `CLAUDE.md` — this file

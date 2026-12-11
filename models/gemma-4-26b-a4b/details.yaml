@@ -11,6 +11,7 @@ data:
       "id": "gemma-4-26b-a4b",
       "status": "production",
       "type": "chat",
+      "mode": "api",
       "endpoints": {
         "primary": "/v1/chat/completions",
         "health": "/v1/models"
@@ -148,7 +149,7 @@ data:
       },
       "catalog": {
         "description_short": "Google Gemma 4 26B A4B MoE — reasoning + vision + tools, FP8 (1x L40S)",
-        "description": "Google Gemma 4 26B A4B MoE instruction-tuned. 25.2B total / 3.8B active params (128 experts, 8 active + 1 shared). Configurable thinking mode via reasoning_effort, multimodal (text+image+video), 256K native context (deployed at 131K), native function calling via gemma4 parser. FP8 quantization on 1x L40S GPU. Hybrid attention (sliding window + global layers). Native system prompt support. vLLM v0.20.2 with gemma4 tool/reasoning parsers.",
+        "description": "Google Gemma 4 26B A4B MoE instruction-tuned. 25.2B total / 3.8B active params (128 experts, 8 active + 1 shared). Configurable thinking mode via reasoning_effort, multimodal (text+image+video), 256K native context (deployed at 131K), native function calling via gemma4 parser. FP8 quantization on 1x L40S GPU. Hybrid attention (sliding window + global layers). Native system prompt support. vLLM v0.34.0 with gemma4 tool/reasoning parsers.",
         "owned_by": "Google",
         "source": "google/gemma-4-26B-A4B-it",
         "source_url": "https://huggingface.co/google/gemma-4-26B-A4B-it",
