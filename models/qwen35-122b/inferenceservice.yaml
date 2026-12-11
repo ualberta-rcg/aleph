@@ -1,8 +1,10 @@
 # Qwen3.5-122B-A10B-FP8 — MoE reasoning, 122B total / 10B active, FP8 ~122 GB. 4x L40S TP.
 # Whole devices (nvidia.com/gpu: 4, no gpumem — >40GB/card). Persisted helper venv + weights on
-# RWX PVC (gemma-4 pattern); scale-to-zero, 15m idle.
+# RWX PVC (gemma-4 pattern); always-on (minReplicas: 1, maxReplicas: 1 — TP4 ceiling).
 # Toggle thinking (qwen3 parser) + tools (qwen3_coder), language-model-only (vision off).
-# --disable-custom-all-reduce (L40S NODE topology, no NVLink P2P). TRITON_ATTN_VLLM_V1 (SM89).
+# vLLM v0.32.0 + util 0.88 + fp8 KV + max-num-batched-tokens 8192 + expandable_segments
+# (hardened 2026-12-10 after prompt_logprobs CUDA OOM crash-loop on v0.20.2 @ util 0.95).
+# --disable-custom-all-reduce (L40S NODE topology, no NVLink P2P).
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
@@ -84,7 +86,7 @@ spec:
             mountPath: /data
     containers:
       - name: kserve-container
-        image: vllm/vllm-openai:v0.20.2
+        image: vllm/vllm-openai:v0.32.0@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34
         command:
           - vllm
         args:
@@ -94,8 +96,11 @@ spec:
           - --tensor-parallel-size=4
           - --max-model-len=131072
           - --dtype=auto
-          - --gpu-memory-utilization=0.95
+          - --kv-cache-dtype=fp8
+          - --gpu-memory-utilization=0.88
           - --max-num-seqs=16
+          - --max-num-batched-tokens=8192
+          - --enable-prefix-caching
           - --reasoning-parser=qwen3
           - --enable-auto-tool-choice
           - --tool-call-parser=qwen3_coder
@@ -110,10 +115,10 @@ spec:
             value: /tmp/hf-cache
           - name: VLLM_WORKER_MULTIPROC_METHOD
             value: spawn
-          - name: VLLM_ATTENTION_BACKEND          # REQUIRED on L40S (SM89)
-            value: TRITON_ATTN_VLLM_V1
           - name: OMP_NUM_THREADS
             value: "1"
+          - name: PYTORCH_CUDA_ALLOC_CONF
+            value: expandable_segments:True
         ports:
           - containerPort: 8080
             protocol: TCP
@@ -121,6 +126,7 @@ spec:
           requests:
             cpu: "8"
             memory: 64Gi
+            nvidia.com/gpu: "4"
           limits:
             cpu: "16"
             memory: 128Gi
@@ -145,9 +151,9 @@ spec:
             path: /v1/models
             port: 8080
           initialDelaySeconds: 180
-          periodSeconds: 30
-          timeoutSeconds: 15
-          failureThreshold: 3
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 2
         volumeMounts:
           - name: qwen35-122b
             mountPath: /data

@@ -11,6 +11,7 @@ data:
       "id": "qwen35-122b",
       "status": "production",
       "type": "chat",
+      "mode": "api",
       "endpoints": { "primary": "/v1/chat/completions", "health": "/v1/models" },
       "routing": {
         "k8s_name": "qwen35-122b",

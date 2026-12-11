@@ -2,6 +2,17 @@
 
 Verified on the HAMi test cluster (control-plane + GPU workers). Newest first.
 
+## 2026-12-10 — qwen35-122b upgraded to vLLM v0.32.0 + hardened (fixes `prompt_logprobs` CUDA OOM)
+
+**What:** upgraded `models/qwen35-122b/` from `vllm/vllm-openai:v0.20.2` to digest-pinned `vllm/vllm-openai:v0.32.0@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34` via clean `kubectl delete isvc qwen35-122b` + per-file re-apply (PVC `qwen35-122b` preserved; always-on `minReplicas: 1`, `maxReplicas: 1` unchanged).
+- **Why**: `/v1/completions` `prompt_logprobs` (`echo=true, logprobs=1`) against Qwen3.5's 248,320-token vocab hit unchunked fp32 `logits.log_softmax` in `v0.20.2` (`_get_prompt_logprobs_dict` → `compute_logprobs`), causing `torch.OutOfMemoryError` / `EngineDeadError` at `--gpu-memory-utilization=0.95`.
+- **Manifest hardening (`models/qwen35-122b/inferenceservice.yaml`)**: `--gpu-memory-utilization` `0.95` → `0.88`, added `--kv-cache-dtype=fp8`, `--max-num-batched-tokens=8192`, `--enable-prefix-caching`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, matching `nvidia.com/gpu: "4"` under `requests`, tightened `livenessProbe` (`15s × 2`), and dropped ignored `VLLM_ATTENTION_BACKEND=TRITON_ATTN_VLLM_V1`.
+- **Card, battery & docs**: added `"mode": "api"` to `details.yaml`; expanded `test.py` to 35 checks (always-on ready, nonzero exit on FAIL/ERR, reasoning answer assertions, multi-turn OAI/Anthropic tool continuation, Anthropic `count_tokens` + stop/max_tokens parity, `/v1/completions` `prompt_logprobs` smoke, plus `RUN_STRESS=1` `s1`–`s7`); refreshed `README.md` and `CLAUDE.md`.
+
+**Validation (2026-12-10):**
+- Startup (4× L40S): weights `28.92 GiB`/GPU (`224 s` NFS load, init skipped download), `FLASHINFER` `fp8_e4m3fn` KV + `MarlinFP8` + `Triton/FLA GDN` + `TRITON` Fp8 MoE, `Available KV cache: 8.12 GiB` → **`1,284,125` tokens (`9.80×` @ `131,072` ctx)**, ~`4.1 GiB`/GPU free headroom, `enable_prefix_caching=True`, engine init `114.7 s` (`torch.compile` `32.7 s`).
+- Authenticated edge `test.py`: **32 PASS / 3 EXP / 0 FAIL / 0 SKIP of 35**; 0 OOMs, 0 container restarts.
+
 ## 2026-12-04 (later) — prelude-base deployed (full native 256K context, completions-only base model) + qwen4-35b-a3b promoted to always-on
 
 **What:**
