@@ -1,18 +1,8 @@
-# gpt-oss-20b on the GPU cluster / HAMi vGPU.
+# gpt-oss-20b on the GPU cluster / HAMi vGPU (24 GiB slice, always-on min1/max4).
 # Reasoning model (harmony format, reasoning_effort low/med/high, native tools).
-#
-# Changes vs POC:
-#   - nodeSelector nvidia.com/gpu.product -> gpu: "on" (HAMi)
-#   - resources.limits: add nvidia.com/gpumem (sub-GPU slice). mxfp4 weights ~14GB.
-#   - ADD env VLLM_ATTENTION_BACKEND=TRITON_ATTN_VLLM_V1  <-- the "TLC" the POC
-#     20b was missing; REQUIRED on L40S/SM89 (FlashAttention-3 unavailable). This is
-#     why the POC 20b never became Ready.
-#   - max-model-len 65536 -> 32768; KV math (497k tok / 15x @ 1 slice) showed the
-#     32GB slice was ~2x oversized for max-num-seqs=8, so tightened to a 24GB slice
-#     (gpumem 24576) at util 0.90 -> ~6.5GB KV (~8x @ 32k), freeing ~8GB per GPU.
-#   - weights on NFS PVC (nfs-models SC, OneFS-safe) so scale-from-zero skips the
-#     ~14GB re-download.
-#   - minReplicas 0 (scale-to-zero); 15m idle retention before scaling down.
+# Upgraded 2026-12-11 to vLLM v0.34.0 + util 0.85 + fp8 KV + max-num-batched-tokens 8192 +
+# expandable_segments (fixes prompt_logprobs CUDA OOM crash-loop on v0.20.2 @ util 0.90).
+# Weights on NFS PVC at /data (preserved across redeploys).
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
@@ -80,7 +70,7 @@ spec:
             mountPath: /data
     containers:
       - name: kserve-container
-        image: vllm/vllm-openai:v0.20.2
+        image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
         command:
           - vllm
         args:
@@ -94,24 +84,31 @@ spec:
           - "1"
           - --max-model-len
           - "131072"
+          - --kv-cache-dtype
+          - fp8
           - --gpu-memory-utilization
-          - "0.90"
+          - "0.85"
           - --max-num-seqs
           - "8"
+          - --max-num-batched-tokens
+          - "8192"
+          - --enable-prefix-caching
           - --reasoning-parser
           - openai_gptoss
           - --tool-call-parser
           - openai
           - --enable-auto-tool-choice
         env:
+          - name: HF_HUB_OFFLINE
+            value: "1"
           - name: HF_HUB_CACHE
             value: /tmp/hf-cache
           - name: VLLM_WORKER_MULTIPROC_METHOD
             value: spawn
-          - name: VLLM_ATTENTION_BACKEND          # REQUIRED on L40S (SM89)
-            value: TRITON_ATTN_VLLM_V1
           - name: OMP_NUM_THREADS
             value: "1"
+          - name: PYTORCH_CUDA_ALLOC_CONF
+            value: expandable_segments:True
         ports:
           - containerPort: 8080
             protocol: TCP
@@ -119,6 +116,8 @@ spec:
           requests:
             cpu: "4"
             memory: 16Gi
+            nvidia.com/gpu: "1"
+            nvidia.com/gpumem: "24576"
           limits:
             cpu: "8"
             memory: 32Gi
@@ -144,9 +143,9 @@ spec:
             path: /v1/models
             port: 8080
           initialDelaySeconds: 120
-          periodSeconds: 30
+          periodSeconds: 15
           timeoutSeconds: 10
-          failureThreshold: 3
+          failureThreshold: 2
         volumeMounts:
           - name: gpt-oss-20b
             mountPath: /data
