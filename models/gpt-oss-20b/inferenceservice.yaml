@@ -1,4 +1,4 @@
-# gpt-oss-20b on the GPU cluster / HAMi vGPU (24 GiB slice, always-on min1/max4).
+# gpt-oss-20b on the GPU cluster / HAMi vGPU (24 GiB slice, always-on min1/max2).
 # Reasoning model (harmony format, reasoning_effort low/med/high, native tools).
 # Upgraded 2026-12-11 to vLLM v0.34.0 + util 0.85 + fp8 KV + max-num-batched-tokens 8192 +
 # expandable_segments (fixes prompt_logprobs CUDA OOM crash-loop on v0.20.2 @ util 0.90).
@@ -23,7 +23,7 @@ spec:
     # Always-on (warm agentic tier). vLLM max-num-seqs=8 is the real per-pod cap, so
     # target≈8 packs a pod to its batch limit before adding a replica; max 3 bounds GPU.
     minReplicas: 1
-    maxReplicas: 4
+    maxReplicas: 2
     scaleTarget: 8
     scaleMetric: concurrency
     timeout: 600

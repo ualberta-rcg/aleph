@@ -24,7 +24,7 @@ spec:
     # Each pod = 2 whole GPUs (TP2). maxReplicas 4 ⇒ up to 8 L40S (all GPUs) under heavy
     # concurrency — can starve other models; cap with a lower maxReplicas if that bites.
     minReplicas: 1
-    maxReplicas: 6
+    maxReplicas: 1
     scaleTarget: 16
     scaleMetric: concurrency
     timeout: 600
@@ -45,12 +45,13 @@ spec:
         args:
           - |
             set -e
-            pip install -q huggingface_hub
             if [ -f /data/config.json ] && { [ -f /data/tokenizer.json ] || [ -f /data/tokenizer_config.json ]; }; then
                 echo "Model already on PVC, skipping download."
-            else
-                echo "Downloading openai/gpt-oss-120b ..."
-                python3 -u <<'PY'
+                exit 0
+            fi
+            pip install -q huggingface_hub
+            echo "Downloading openai/gpt-oss-120b ..."
+            python3 -u <<'PY'
             import os
             from huggingface_hub import snapshot_download
             snapshot_download(
@@ -61,7 +62,6 @@ spec:
             )
             print("Download finished.", flush=True)
             PY
-            fi
         resources:
           requests:
             cpu: "2"
@@ -71,7 +71,7 @@ spec:
             mountPath: /data
     containers:
       - name: kserve-container
-        image: vllm/vllm-openai:v0.20.2
+        image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
         command:
           - vllm
         args:
@@ -85,14 +85,15 @@ spec:
           - "2"
           - --max-model-len
           - "131072"
+          - --kv-cache-dtype
+          - fp8
           - --gpu-memory-utilization
-          - "0.90"
-          # Mirror the proven gpt-oss-20b recipe (only TP size + gpumem differ).
-          # Do NOT add fp8 kv-cache or --enable-prefix-caching: gpt-oss has attention
-          # sinks; on L40S the backend is TRITON_ATTN, and TP>1 + prefix-caching
-          # returns empty responses (vllm#31422); fp8 breaks sinks.
+          - "0.88"
           - --max-num-seqs
           - "16"
+          - --max-num-batched-tokens
+          - "8192"
+          - --enable-prefix-caching
           # L40S TP=2 are NODE topology (PCIe via CPU, no NVLink). vLLM's custom
           # all-reduce busy-waits on a P2P path that stalls here (100% util / ~95W,
           # ~0.25 tok/s). Disabling it falls back to NCCL for correct fast transport.
@@ -103,14 +104,16 @@ spec:
           - openai
           - --enable-auto-tool-choice
         env:
+          - name: HF_HUB_OFFLINE
+            value: "1"
           - name: HF_HUB_CACHE
             value: /tmp/hf-cache
           - name: VLLM_WORKER_MULTIPROC_METHOD
             value: spawn
-          # NOTE: intentionally NOT forcing VLLM_ATTENTION_BACKEND. Leaving it auto
-          # (matches the proven POC cluster 232 config which runs stable on L40S).
           - name: OMP_NUM_THREADS
             value: "1"
+          - name: PYTORCH_CUDA_ALLOC_CONF
+            value: expandable_segments:True
         ports:
           - containerPort: 8080
             protocol: TCP
@@ -147,9 +150,9 @@ spec:
             path: /v1/models
             port: 8080
           initialDelaySeconds: 180
-          periodSeconds: 30
+          periodSeconds: 15
           timeoutSeconds: 10
-          failureThreshold: 3
+          failureThreshold: 2
         volumeMounts:
           - name: gpt-oss-120b
             mountPath: /data

@@ -51,6 +51,12 @@ First-ever boot builds the venv and downloads ~47 GB inside the initContainer (o
 
 ## Validation and limitations
 
+- **2026-12-28 (recovery + clean-redeploy proof):** added `"mode": "api"` to `details.yaml`
+  and ran a full delete-ISVC + recreate proof after migrating Istio's sidecar hub from
+  retired `gcr.io/istio-release` to `docker.io/istio`. In-pod keyless `test.py`:
+  **11 PASS / 2 EXP / 0 FAIL / 1 SKIP (`QWEN21_BIG`)**, cached cold wake ~55 s (11
+  attempts), 0 restarts, 0 OOMs. (Authenticated public-edge run still relies on operator
+  credentials.)
 - **2026-09-28 (first deploy, proven same day):** full battery through the public edge —
   3 runs, all green: 11/2/0 (standard), **12/2/0 incl. the 2048×2048/40-step peak
   probe**, and **12/2/0 again after the clean proof redeploy** (ISVC + both ConfigMaps

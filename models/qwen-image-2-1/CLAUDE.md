@@ -74,6 +74,13 @@ research user base at deploy time.
 
 ## Continuation
 
+- **2026-12-28:** Recovered from 6-day `Init:ImagePullBackOff` on a freshly rebooted GPU worker after
+  Istio retired `gcr.io/istio-release` (migrated cluster Istio hub → `docker.io/istio`).
+  Added `"mode": "api"` to `details.yaml`; confirmed mainline vLLM `v0.34.0` still does not
+  serve `QwenImage21Pipeline` so the pinned `diffusers@51a454be` server stays. Clean
+  delete-ISVC + reapply proof passed: **11 PASS / 2 EXP / 0 FAIL / 1 SKIP
+  (`QWEN21_BIG`)** (in-pod keyless), cached cold wake ~55 s, 0 restarts.
+
 Deploy complete + proven 2026-09-28. Measured: staging ~6 min first boot; cached cold
 wake 79 s; 512²/8-step 3.2 s; 4-burst serialized 11.5 s wall; 2048²/40-step peak
 working set 32.7 GiB / 48 Gi limit; batteries 11/2/0 → 12/2/0 (BIG) → 12/2/0 (proof

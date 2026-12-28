@@ -99,7 +99,10 @@ spec:
               kubectl apply -k common/cert-manager/kubeflow-issuer/base
 
               # 3. Istio CRDs + namespace + control plane.
-              echo "--- Step 3: Istio ---"
+              # Istio retired gcr.io/istio-release on 2026-12-16 (HTTP 403); rewrite to
+              # docker.io/istio (identical multi-arch digests) before applying.
+              echo "--- Step 3: Istio (hub -> docker.io/istio) ---"
+              find common/istio -type f -exec sed -i 's|gcr.io/istio-release|docker.io/istio|g' {} +
               kubectl apply -k common/istio/istio-crds/base
               kubectl apply -k common/istio/istio-namespace/base
               kubectl apply -k common/istio/istio-install/base

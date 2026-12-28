@@ -20,9 +20,9 @@ Key recommendations from source:
 ## Identity
 - **Model**: google/medgemma-27b-it (27B, Gemma 3-based, medical multimodal)
 - **Type**: Chat (vision + text, no thinking/reasoning mode)
-- **Framework**: vLLM v0.20.2, tensor-parallel 2
+- **Framework**: vLLM `v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1`, tensor-parallel 2
 - **Source**: https://huggingface.co/google/medgemma-27b-it
-- **Precision**: BF16
+- **Precision**: BF16 weights + FP8 KV cache
 
 ## Capabilities
 - **Vision**: ✅ SigLIP medical image encoder (chest X-ray, derm, fundus, histo), up to 5 images
@@ -43,17 +43,20 @@ Key recommendations from source:
 
 ## vLLM Args
 ```
-vllm serve /data
+vllm serve /data/model
 --served-model-name=medgemma-27b-it
 --port=8080
 --tensor-parallel-size=2
 --max-model-len=32768
 --dtype=bfloat16
---gpu-memory-utilization=0.92
+--kv-cache-dtype=fp8
+--gpu-memory-utilization=0.88
+--max-num-seqs=4
+--max-num-batched-tokens=4096
+--enable-prefix-caching
 --trust-remote-code
 --limit-mm-per-prompt={"image": 5}
 --disable-custom-all-reduce
---max-num-seqs=4
 ```
 
 ## Memory Budget (2x L40S 48GB)
@@ -93,7 +96,9 @@ vllm serve /data
 
 ## Test Results
 
-*(To be filled after gateway testing)*
+- **2026-12-28 (vLLM `v0.34.0` upgrade, clean delete+reapply, PVC `medgemma-27b-it` kept):**
+  - Battery (in-pod keyless): **25 PASS / 2 EXP / 0 FAIL / 1 SKIP of 28** (wake, exact `Paris` answers OAI+ANT, vision single `Green` + multi-image `2`, `/v1/completions` `prompt_logprobs`, 4×2 burst `8/0`, recovery; 1 SKIP = `guard_embed` cold model).
+  - Measured startup (2× whole L40S TP2): `TRITON_ATTN` + `PYNCCL`, weights `30.55 s`, **`11.76 GiB`/GPU fp8 KV → `228,380` tokens (`6.97×` @ 32,768 ctx)**, engine init `70.76 s` (`torch.compile` `41.14 s`), prefix cache `16.4%`, MM cache `75%`, 0 OOMs, 0 restarts.
 
 ## Files
 

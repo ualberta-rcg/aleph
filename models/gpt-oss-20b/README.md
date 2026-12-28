@@ -11,7 +11,7 @@ OpenAI **gpt-oss-20b** (`openai/gpt-oss-20b`, Apache-2.0) — lightweight sparse
 | Context / Output | `131,072` ctx / `32,768` max completion (`2,048` when thinking OFF) |
 | Memory & Batching | `--kv-cache-dtype fp8`, `--gpu-memory-utilization 0.85`, `--max-num-seqs 8`, `--max-num-batched-tokens 8192`, `--enable-prefix-caching`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` |
 | Parsers | `--reasoning-parser openai_gptoss`, `--enable-auto-tool-choice`, `--tool-call-parser openai` |
-| Scaling | Always-on (`minReplicas: 1`, `maxReplicas: 4`, `scaleTarget: 8`, `timeout: 600`) |
+| Scaling | Always-on (`minReplicas: 1`, `maxReplicas: 2`, `scaleTarget: 8`, `timeout: 600`) |
 | Probes | `livenessProbe`: `15s × 2` (`initialDelaySeconds: 120`); `startupProbe`: `15s × 40` |
 
 ## Files

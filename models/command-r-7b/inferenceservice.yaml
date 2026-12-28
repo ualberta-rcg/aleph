@@ -1,6 +1,7 @@
 # command-r-7b (CohereForAI/c4ai-command-r7b-12-2024) on HAMi. TP1 (1 vGPU slice, 32GB gpumem;
 # 7B bf16 ~15GB so a <40GB slice is correct). Tools OFF (Cohere's <|START_ACTION|> format needs
-# cohere_melody, absent from the stock image — card keeps supports_tools=false).
+# cohere_melody — card keeps supports_tools=false).
+# Upgraded to digest-pinned vLLM v0.34.0 with fp8 KV cache, prefix caching, and hardened probes.
 # Persisted helper venv + weights on RWX PVC (gemma-4 pattern); scale-to-zero, 15m idle.
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
@@ -11,6 +12,7 @@ metadata:
     autoscaling.knative.dev/scale-down-delay: "5m"
     autoscaling.knative.dev/scale-to-zero-pod-retention-period: "15m"
     autoscaling.knative.dev/initial-scale: "0"
+    serving.knative.dev/progress-deadline: "1800s"
 spec:
   predictor:
     affinity:
@@ -81,7 +83,7 @@ spec:
             mountPath: /data
     containers:
       - name: kserve-container
-        image: vllm/vllm-openai:v0.20.2
+        image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
         command:
           - vllm
         args:
@@ -92,13 +94,23 @@ spec:
           - --tensor-parallel-size=1
           - --max-model-len=65536
           - --dtype=bfloat16
-          - --gpu-memory-utilization=0.90
+          - --kv-cache-dtype=fp8
+          - --gpu-memory-utilization=0.88
+          - --max-num-seqs=24
+          - --max-num-batched-tokens=8192
+          - --enable-prefix-caching
           - --trust-remote-code
         env:
+          - name: HF_HUB_OFFLINE
+            value: "1"
           - name: HF_HUB_CACHE
             value: /tmp/hf-cache
           - name: VLLM_WORKER_MULTIPROC_METHOD
             value: spawn
+          - name: OMP_NUM_THREADS
+            value: "1"
+          - name: PYTORCH_CUDA_ALLOC_CONF
+            value: expandable_segments:True
         ports:
           - containerPort: 8080
             protocol: TCP
@@ -106,6 +118,8 @@ spec:
           requests:
             cpu: "4"
             memory: 16Gi
+            nvidia.com/gpu: "1"
+            nvidia.com/gpumem: "32768"
           limits:
             cpu: "8"
             memory: 32Gi
@@ -131,9 +145,9 @@ spec:
             path: /v1/models
             port: 8080
           initialDelaySeconds: 120
-          periodSeconds: 30
+          periodSeconds: 15
           timeoutSeconds: 10
-          failureThreshold: 3
+          failureThreshold: 2
         volumeMounts:
           - name: command-r-7b
             mountPath: /data

@@ -72,6 +72,18 @@ in [Logging and metrics](LOGGING.md).
 
 ## Verified findings
 
+**2026-12-28 — Istio image hub migrated from `gcr.io/istio-release` to `docker.io/istio`.**
+Istio permanently retired `gcr.io/istio-release` on 2026-12-16 (HTTP 403 on fresh pulls).
+Stateless nodes that rebooted without a cached `proxyv2:1.28.0` failed in
+`Init:ImagePullBackOff` for every sidecar-injected predictor. Live `istio-system`
+ConfigMaps (`istio-sidecar-injector`, `values`), Deployments (`istiod`,
+`cluster-local-gateway`, `istio-ingressgateway`), and `kube-system/DaemonSet/istio-cni-node`
+were migrated to `docker.io/istio/*:1.28.0` (identical multi-arch digest) and verified
+across all nodes. `ww-overlays/overlays/control-plane/etc/rancher/manifests/60-istio.yaml`
+now rewrites `gcr.io/istio-release` to `docker.io/istio` before applying the cloned
+Kubeflow Istio manifests; synchronize the rendered Warewulf boot overlay so rebuilds
+carry the updated bootstrap Job.
+
 **2026-09-13 — zero initial replicas.** A read-only check of the running
 `knative-serving/config-autoscaler` ConfigMap found `initial-scale: "0"` and
 `allow-zero-initial-scale: "true"`. The committed `61-knative.yaml` enables pod

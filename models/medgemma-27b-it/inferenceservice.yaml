@@ -1,8 +1,8 @@
 # medgemma-27b-it — Google MedGemma 27B IT (Gemma 3-based, medical multimodal).
-# vLLM v0.20.2, BF16, TP2 on 2x L40S. SigLIP medical image encoder.
+# vLLM v0.34.0 (digest-pinned), BF16, TP2 on 2x L40S, fp8 KV cache. SigLIP medical image encoder.
 # Persisted helper venv + weights on RWX PVC (gemma-4 pattern); scale-to-zero, 15m idle.
-# max-model-len=32768 (27B BF16 ~54GB on 2x L40S limits practical ctx; 32K for KV headroom).
-# --disable-custom-all-reduce required for TP>=2 on HAMi (P2P busy-wait stall → NCCL).
+# max-model-len=32768 (27B BF16 ~54GB on 2x L40S; util 0.88 + fp8 KV for headroom).
+# --disable-custom-all-reduce required for TP>=2 on HAMi (P2P busy-wait stall -> NCCL).
 # Gated: HF_TOKEN must have google/medgemma-27b-it access.
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
@@ -80,7 +80,7 @@ spec:
             mountPath: /data
     containers:
       - name: kserve-container
-        image: vllm/vllm-openai:v0.20.2
+        image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
         command:
           - vllm
         args:
@@ -91,16 +91,25 @@ spec:
           - --tensor-parallel-size=2
           - --max-model-len=32768
           - --dtype=bfloat16
-          - --gpu-memory-utilization=0.92
+          - --kv-cache-dtype=fp8
+          - --gpu-memory-utilization=0.88
+          - --max-num-seqs=4
+          - --max-num-batched-tokens=4096
+          - --enable-prefix-caching
           - --trust-remote-code
           - '--limit-mm-per-prompt={"image": 5}'
           - --disable-custom-all-reduce
-          - --max-num-seqs=4
         env:
+          - name: HF_HUB_OFFLINE
+            value: "1"
           - name: HF_HUB_CACHE
             value: /tmp/hf-cache
           - name: VLLM_WORKER_MULTIPROC_METHOD
             value: spawn
+          - name: OMP_NUM_THREADS
+            value: "1"
+          - name: PYTORCH_CUDA_ALLOC_CONF
+            value: expandable_segments:True
         ports:
           - containerPort: 8080
             protocol: TCP
@@ -133,9 +142,9 @@ spec:
             path: /v1/models
             port: 8080
           initialDelaySeconds: 120
-          periodSeconds: 30
+          periodSeconds: 15
           timeoutSeconds: 10
-          failureThreshold: 3
+          failureThreshold: 2
         volumeMounts:
           - name: medgemma-27b-it
             mountPath: /data

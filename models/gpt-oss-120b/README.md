@@ -27,15 +27,17 @@ curl $GW/v1/messages -d '{"model":"gpt-oss-120b","max_tokens":16000,
 ```
 
 ## Resources
-- 2× L40S (whole devices, no `gpumem`), **TP2**, `--disable-custom-all-reduce` (L40S PCIe topology, no NVLink P2P), `vllm/vllm-openai:v0.20.2`.
-- ~200 tok/s; weights ~60 GB on PVC. Scale-to-zero: 15-min idle retention, wake-on-demand; cold start ~2–3 min.
+- 2× L40S (whole devices, no `gpumem`), **TP2**, `--disable-custom-all-reduce` (L40S PCIe topology, no NVLink P2P), `vllm/vllm-openai:v0.34.0@sha256:20fdb089…`, `util 0.88`, `--kv-cache-dtype fp8`, `--enable-prefix-caching`, `--max-num-seqs 16`, `--max-num-batched-tokens 8192`, `livenessProbe 15s×2`.
+- Weights ~60 GB on PVC (`gpt-oss-120b`, init skips `pip install` when cached). Always-on (`minReplicas: 1`, `maxReplicas: 1`, `scaleTarget: 16`).
 
 ## Testing
-The 34-check battery runs inside the gateway pod (the first check wakes a scaled-to-zero model):
+The 38-check battery runs against the gateway:
 ```bash
+GW_URL=https://inference.vulcan.alliancecan.ca TYK_KEY=<key> python3 models/gpt-oss-120b/test.py
+# or in-pod (keyless diagnostic):
 cat models/gpt-oss-120b/test.py | kubectl exec -i -n models deploy/model-gateway -c gateway -- python3 -
 ```
-Last run (2026-06-18): **31 PASS / 3 EXP / 0 FAIL** — managed thinking ON/OFF + token-budget + streaming reasoning, tools, Anthropic parity, truncation, meta-tasks, guardrails. (3 EXP = vision-rejected `400`, embed-via-Anthropic `400`, bad-model `404`.)
+Last run (2026-12-28, vLLM `v0.34.0`, in-pod keyless after clean delete+reapply): **35 PASS / 3 EXP / 0 FAIL / 0 SKIP of 38** — managed thinking ON/OFF + token-budget + streaming reasoning, harmony tools, Anthropic parity, `/v1/completions` `prompt_logprobs`, **TP2 prefix-cache repeat (`vllm#31422` confirmed fixed on `v0.34.0`)**, 8×2 burst (`16/0`), recovery, meta-tasks, and guardrails. Startup (2× whole L40S TP2): `TRITON_ATTN` + `MARLIN Mxfp4 MoE` + `PYNCCL`, weights `114.32 s`, **`2.95 GiB`/GPU fp8 KV → `305,436` tokens (`2.33×` @ 131K)**, engine init `45.29 s`, 0 OOMs, 0 restarts.
 
 ## Source
 [HuggingFace: openai/gpt-oss-120b](https://huggingface.co/openai/gpt-oss-120b) · Apache-2.0

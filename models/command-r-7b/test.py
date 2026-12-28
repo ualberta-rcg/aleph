@@ -204,6 +204,16 @@ def sustained_load():
     record("PASS" if passed and not failed else "FAIL", 0, "Sustained load", f"{passed} passed, {failed} failed")
 
 
+def completions_logprobs():
+    r = req("POST", "/v1/completions", {
+        "model": MODEL, "prompt": "The capital of France is", "max_tokens": 1,
+        "temperature": 0, "echo": True, "logprobs": 1,
+    })
+    ok = r.status_code == 200 and bool((r.json().get("choices") or [{}])[0].get("logprobs"))
+    record("PASS" if ok else "FAIL", r.status_code, "OAI /v1/completions prompt_logprobs",
+           f"ok={ok}" if ok else r.text[:80])
+
+
 def recovery():
     r, d, m = oai({"model": MODEL, "messages": [{"role": "user", "content": "Say OK"}], "max_tokens": 20})
     record("PASS" if r.status_code == 200 and m.get("content") else "FAIL", r.status_code,
@@ -214,7 +224,7 @@ if __name__ == "__main__":
     print("=" * 66, flush=True); print(f"{MODEL} comprehensive gateway test (non-reasoning)", flush=True)
     print("=" * 66, flush=True)
     for t in [wake, stream, temp0, temp_topk, stop_seq, system, tools_oai, max_tokens, truncation, usage, resources,
-              meta_title, meta_tags, meta_followups, vision_rejected,
+              meta_title, meta_tags, meta_followups, vision_rejected, completions_logprobs,
               ant_basic, ant_stream, ant_system, ant_temp0, ant_tools,
               guard_embed, guard_badmodel, catalog,
               sustained_load, recovery]:

@@ -3,7 +3,7 @@
 ## Identity
 - **Model**: Qwen/Qwen2.5-VL-7B-Instruct (7B dense + ViT, vision-language)
 - **Type**: Chat (vision + text + tools, no thinking/reasoning mode)
-- **Framework**: vLLM v0.20.2, tensor-parallel 1
+- **Framework**: vLLM `v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1`, tensor-parallel 1
 - **Source**: https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct
 
 ## Capabilities
@@ -52,6 +52,13 @@ Env: `HF_HUB_CACHE=/tmp/hf-cache`, `VLLM_WORKER_MULTIPROC_METHOD=spawn`
 - **gpumem=32768** — 32 GB HAMi VRAM slice (model ~15 GB + ViT + KV cache)
 - **init container** downloads weights from HF on first deploy
 - **Apache-2.0** license
+
+## Test Results (2026-12-28 — vLLM v0.34.0 upgrade)
+- **26 PASS / 1 EXP / 0 FAIL / 1 SKIP of 28** (in-pod keyless after clean delete+reapply, PVC `qwen25-vl-7b-data` kept at `/data`).
+- **Two v0.34.0 findings fixed during settings iteration:**
+  1. `v0.34.0` `extensible_kv_cache` profiles a worst-case 65,536-token video warmup (`8.46 GiB` peak activation), leaving only `0.55–0.60 GiB` KV under `--gpu-memory-utilization` on a 32 GiB HAMi slice (`ValueError: 1.75 GiB KV needed`). Fix: `--kv-cache-memory-bytes 5368709120` (5 GiB explicit) + `--max-num-batched-tokens 4096`.
+  2. **Uncalibrated `--kv-cache-dtype fp8` corrupts Qwen2.5-VL-7B outputs** (emitted garbage tokens like `addCriterion` / `matchCondition` with HTTP 200). Fix: keep default `bf16` KV cache (`FLASH_ATTN`) and enforce `"paris"` content assertions in `temp0` / `ant_temp0`.
+- Measured startup (L40S 32 GiB slice): `FLASH_ATTN`, weights `10.28 s`, **`93,568` KV tokens (`1.43×` @ 65,536 ctx)**, engine init `33.17 s` (`torch.compile` `15.72 s`), MM cache hit rate `75%`, 8×2 burst `16/0`, 0 OOMs, 0 restarts.
 
 ## Test Results (2026-06-11)
 **22/22 passed, 2 expected failures, 0 failed**

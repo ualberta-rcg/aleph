@@ -22,6 +22,7 @@ metadata:
   annotations:
     autoscaling.knative.dev/scale-down-delay: "5m"
     autoscaling.knative.dev/scale-to-zero-pod-retention-period: "15m"
+    serving.knative.dev/progress-deadline: "1800s"
 spec:
   predictor:
     affinity:
@@ -32,6 +33,7 @@ spec:
                 - key: node-role.kubernetes.io/control-plane
                   operator: DoesNotExist
     minReplicas: 0
+    maxReplicas: 2
     scaleTarget: 3
     scaleMetric: concurrency
     timeout: 600
@@ -52,22 +54,22 @@ spec:
         args:
           - |
             set -e
+            if [ -f /data/config.json ]; then
+                echo "Qwen2.5-VL-7B weights already on PVC, skipping."
+                exit 0
+            fi
             pip install -q huggingface_hub
             python3 -u <<'PY'
             import os
-            from pathlib import Path
-            if Path("/data/config.json").is_file():
-                print("Qwen2.5-VL-7B weights already on PVC, skipping.", flush=True)
-            else:
-                from huggingface_hub import snapshot_download
-                print("Downloading Qwen/Qwen2.5-VL-7B-Instruct ...", flush=True)
-                snapshot_download(
-                    repo_id="Qwen/Qwen2.5-VL-7B-Instruct",
-                    local_dir="/data",
-                    local_dir_use_symlinks=False,
-                    token=os.environ.get("HF_TOKEN"),
-                )
-                print("Download finished.", flush=True)
+            from huggingface_hub import snapshot_download
+            print("Downloading Qwen/Qwen2.5-VL-7B-Instruct ...", flush=True)
+            snapshot_download(
+                repo_id="Qwen/Qwen2.5-VL-7B-Instruct",
+                local_dir="/data",
+                local_dir_use_symlinks=False,
+                token=os.environ.get("HF_TOKEN"),
+            )
+            print("Download finished.", flush=True)
             PY
         resources:
           requests:
@@ -78,7 +80,7 @@ spec:
             mountPath: /data
     containers:
       - name: kserve-container
-        image: vllm/vllm-openai:v0.20.2
+        image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
         command:
           - vllm
         args:
@@ -94,20 +96,34 @@ spec:
           - "65536"
           - --dtype
           - bfloat16
-          - --gpu-memory-utilization
-          - "0.90"
+          # Keep default bf16 KV cache (uncalibrated fp8 KV corrupts Qwen2.5-VL-7B output:
+          # emits garbage tokens like "addCriterion"). Explicit 5 GiB KV (~93K tok, 1.42x
+          # @ 65K) avoids v0.34.0 extensible_kv_cache over-subtracting the 8.46 GiB dummy
+          # 65K video warmup on a 32 GiB HAMi slice.
+          - --kv-cache-memory-bytes
+          - "5368709120"
+          - --max-num-seqs
+          - "8"
+          - --max-num-batched-tokens
+          - "4096"
+          - --enable-prefix-caching
           - --trust-remote-code
-          # NB: vLLM 0.20.x wants JSON here (0.8.x wanted image=5,video=1).
           - --limit-mm-per-prompt
           - '{"image":20,"video":1}'
           - --enable-auto-tool-choice
           - --tool-call-parser
           - hermes
         env:
+          - name: HF_HUB_OFFLINE
+            value: "1"
           - name: HF_HUB_CACHE
             value: /tmp/hf-cache
           - name: VLLM_WORKER_MULTIPROC_METHOD
             value: spawn
+          - name: OMP_NUM_THREADS
+            value: "1"
+          - name: PYTORCH_CUDA_ALLOC_CONF
+            value: expandable_segments:True
         ports:
           - containerPort: 8080
             protocol: TCP
@@ -115,6 +131,8 @@ spec:
           requests:
             cpu: "4"
             memory: 24Gi
+            nvidia.com/gpu: "1"
+            nvidia.com/gpumem: "32768"
           limits:
             cpu: "8"
             memory: 32Gi
@@ -140,9 +158,9 @@ spec:
             path: /v1/models
             port: 8080
           initialDelaySeconds: 120
-          periodSeconds: 30
+          periodSeconds: 15
           timeoutSeconds: 10
-          failureThreshold: 3
+          failureThreshold: 2
         volumeMounts:
           - name: qwen25-vl-7b-data
             mountPath: /data

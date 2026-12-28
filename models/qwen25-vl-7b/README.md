@@ -27,22 +27,23 @@ cat test.py | kubectl exec -i -n models <gateway-pod> -c gateway -- tee /tmp/tes
 kubectl exec -n models <gateway-pod> -c gateway -- python3 /tmp/test_qwen25_vl_7b.py
 ```
 
-Expected: **22 passed, 2 expected failures, 0 failed**
+Last run (2026-12-28, vLLM `v0.34.0`, in-pod keyless after clean delete+reapply): **26 PASS / 1 EXP / 0 FAIL / 1 SKIP of 28** — includes exact `"Paris"` answer checks (OpenAI + Anthropic), vision single + multi-image, `hermes` tools, `/v1/completions` `prompt_logprobs`, 8×2 concurrent burst (`16/0`), and recovery (1 SKIP = `guard_embed` when first embed model is cold). Startup (L40S 32 GiB slice): `FLASH_ATTN` bf16 KV (uncalibrated fp8 KV corrupted outputs and was removed), explicit `--kv-cache-memory-bytes 5368709120` (**`93,568` KV tokens = `1.43×` @ 65K**), weights `10.28 s`, engine init `33.17 s`, 0 OOMs, 0 restarts.
 
 ## Key Configuration
 
 | Setting | Value |
 |---------|-------|
-| vLLM | v0.20.2 |
+| vLLM | `v0.34.0@sha256:20fdb089…` |
 | Tensor Parallel | 1 (HAMi vGPU slice) |
-| GPU Memory | 32 GB (gpumem) |
+| GPU Memory | 32 GB (`gpumem: 32768`, requests & limits matched) |
+| KV Cache | bf16, explicit 5 GiB (`--kv-cache-memory-bytes 5368709120`, `93,568` tok) |
 | Context Window | 65,536 tokens |
 | Max Completion | 16,384 tokens |
 | Reasoning Parser | None (non-reasoning model) |
 | Tool Call Parser | hermes |
 | Vision | Yes (images + video, up to 20 images, 1 video) |
-| Scale-to-Zero | 15m idle |
-| Cold Start | ~2 minutes |
+| Scale-to-Zero | 15m idle (`minReplicas: 0`, `maxReplicas: 2`) |
+| Cold Start | ~1–2 minutes (cached init skips `pip install`) |
 
 ## Model Highlights
 

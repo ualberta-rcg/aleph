@@ -27,6 +27,7 @@ import httpx, json, os, time
 G = os.environ.get("GW_URL", "http://localhost:8080")
 _KEY = os.environ.get("TYK_KEY")
 _HEADERS = {"Authorization": f"Bearer {_KEY}"} if _KEY else {}
+_VERIFY = os.environ.get("GW_INSECURE", "").lower() not in ("1", "true", "yes", "on")
 MODEL = os.environ.get("MODEL", "gpt-oss-120b")
 HARD = ("A farmer has 17 sheep. All but 9 die. How many sheep are left? "
         "Take that number, multiply by 7, then subtract 4. Show your reasoning.")
@@ -35,8 +36,8 @@ results = []
 
 def req(method, path, body=None, timeout=300, stream=False):
     if stream:
-        return httpx.stream(method, f"{G}{path}", json=body, timeout=timeout, headers=_HEADERS)
-    return httpx.request(method, f"{G}{path}", json=body, timeout=timeout, headers=_HEADERS)
+        return httpx.stream(method, f"{G}{path}", json=body, timeout=timeout, headers=_HEADERS, verify=_VERIFY)
+    return httpx.request(method, f"{G}{path}", json=body, timeout=timeout, headers=_HEADERS, verify=_VERIFY)
 
 
 def record(icon, status, name, detail):
@@ -110,8 +111,8 @@ def top_p():
     record("PASS" if r.status_code == 200 else "FAIL", r.status_code, "OAI top_p", safe(m))
 
 def stop_seq():
-    r, d, m = oai({"model": MODEL, "messages": [{"role": "user", "content": "Count: 1, 2, 3, 4, 5, 6, 7"}],
-                  "reasoning_effort": "none", "max_tokens": 50, "stop": ["5"]})
+    r, d, m = oai({"model": MODEL, "messages": [{"role": "user", "content": "Count from 1 to 10 separated by commas, no preamble."}],
+                  "reasoning_effort": "none", "max_tokens": 200, "temperature": 0, "stop": ["5"]})
     fin = d["choices"][0].get("finish_reason")
     ok = r.status_code == 200 and fin == "stop"
     record("PASS" if ok else "FAIL", r.status_code, "OAI stop sequences", f"finish={fin} {safe(m)}")
@@ -326,14 +327,60 @@ def catalog():
            f"vision={c.get('vision')} tools={c.get('tools')} reasoning={c.get('reasoning')} "
            f"ctx={m.get('context_window')} max_out={m.get('max_completion_tokens')}")
 
+def completions_logprobs():
+    r = req("POST", "/v1/completions", {
+        "model": MODEL, "prompt": "The capital of France is", "max_tokens": 1,
+        "temperature": 0, "echo": True, "logprobs": 1,
+    })
+    ok = r.status_code == 200 and bool((r.json().get("choices") or [{}])[0].get("logprobs"))
+    record("PASS" if ok else "FAIL", r.status_code, "OAI /v1/completions prompt_logprobs",
+           f"ok={ok}" if ok else r.text[:80])
+
+
+def prefix_cache_repeat():
+    # Regression guard for vllm#31422 (TP>1 + prefix-caching empty response on gpt-oss)
+    sys_msg = "You are a concise geography assistant. " * 20
+    body = {"model": MODEL, "reasoning_effort": "none", "max_tokens": 30, "temperature": 0,
+            "messages": [{"role": "system", "content": sys_msg},
+                         {"role": "user", "content": "Capital of France? One word."}]}
+    r1, _, m1 = oai(body)
+    r2, _, m2 = oai(body)
+    ok = (r1.status_code == 200 and r2.status_code == 200
+          and "paris" in (m1.get("content") or "").lower()
+          and "paris" in (m2.get("content") or "").lower())
+    record("PASS" if ok else "FAIL", r2.status_code, "OAI TP2 prefix-cache repeat",
+           f"first={safe(m1,20)!r} second={safe(m2,20)!r}")
+
+
+def burst_and_recovery():
+    from concurrent.futures import ThreadPoolExecutor
+    body = {"model": MODEL, "reasoning_effort": "none", "max_tokens": 20, "temperature": 0,
+            "messages": [{"role": "user", "content": "Reply with one word: ok"}]}
+    def call(_):
+        try:
+            r = req("POST", "/v1/chat/completions", body, timeout=180)
+            return r.status_code == 200 and bool(r.json()["choices"][0]["message"].get("content"))
+        except Exception:
+            return False
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        oks = list(pool.map(call, range(16)))
+    passed, failed = sum(oks), len(oks) - sum(oks)
+    record("PASS" if passed == len(oks) else "FAIL", 0, "Concurrent burst (8x2=16)",
+           f"{passed} passed, {failed} failed")
+    r, _, m = oai({"model": MODEL, "reasoning_effort": "none", "max_tokens": 20,
+                   "messages": [{"role": "user", "content": "Say OK"}]})
+    record("PASS" if r.status_code == 200 and m.get("content") else "FAIL", r.status_code,
+           "Recovery after load", safe(m))
+
+
 # ── run ───────────────────────────────────────────────────────────────────────
 print("=" * 66, flush=True); print(f"{MODEL} comprehensive gateway test", flush=True)
 print("=" * 66, flush=True)
 for t in [wake, stream, temp0, temp_topk, top_p, stop_seq, system, tools_oai, max_tokens, truncation,
           usage, resources, think_on_medium, think_on_high, think_off, think_budget, think_stream,
-          meta_title, meta_tags, meta_followups, vision_rejected,
+          meta_title, meta_tags, meta_followups, vision_rejected, completions_logprobs, prefix_cache_repeat,
           ant_basic, ant_stream, ant_system, ant_temp0, ant_topk, ant_stop, ant_tools,
-          ant_maxtok, ant_think_on, ant_think_off, guard_embed, guard_badmodel, catalog]:
+          ant_maxtok, ant_think_on, ant_think_off, guard_embed, guard_badmodel, catalog, burst_and_recovery]:
     try:
         t()
     except Exception as e:
@@ -345,3 +392,4 @@ f = sum(1 for x in results if x[0] in ("FAIL", "ERR"))
 s = sum(1 for x in results if x[0] == "SKIP")
 print(f"\n{'=' * 66}\nResults: {p} passed, {e} expected, {f} failed/err, {s} skipped of {len(results)}",
       flush=True)
+raise SystemExit(1 if f else 0)
