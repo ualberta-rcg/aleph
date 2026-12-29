@@ -1,0 +1,115 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: qwen4-35b-a3b-abliterated-details
+  namespace: models
+  labels:
+    model-details: "true"
+data:
+  details.json: |
+    {
+      "id": "Qwen4-35B-A3B-abliterated",
+      "status": "production",
+      "type": "chat",
+      "mode": "api",
+      "endpoints": {
+        "primary": "/v1/chat/completions",
+        "health": "/health"
+      },
+      "routing": {
+        "k8s_name": "qwen4-35b-a3b-abliterated",
+        "serialize": false,
+        "no_stream": false,
+        "upstream_model_id": null
+      },
+      "limits": {
+        "context_window": 524288,
+        "max_completion_tokens": 131072
+      },
+      "scaling": {
+        "scale_to_zero": false,
+        "min_replicas": 1,
+        "cold_start_estimate": "Always on",
+        "idle_retention": "15m"
+      },
+      "behavior": {
+        "supports_vision": true,
+        "supports_tools": true,
+        "supports_system_prompt": true,
+        "reasoning_model": true,
+        "strips_thinking": false
+      },
+      "param_translation": {
+        "thinking": {
+          "mode": "effort",
+          "default_effort": "high",
+          "effort_aliases": {
+            "none": "none", "minimal": "none", "disabled": "none",
+            "low": "low",
+            "medium": "high", "med": "high",
+            "high": "high",
+            "xhigh": "xhigh", "max": "xhigh"
+          },
+          "on":  {"reasoning_effort": "high"},
+          "off": {"reasoning_effort": "none"},
+          "off_max_tokens": 2048,
+          "note": "Managed thinking on llama.cpp (llama-server --jinja, b13741). Qwen4 real efforts are low/high/xhigh (verified distinct reasoning lengths; no medium — medium aliases UP to high, max aliases to xhigh). OFF uses reasoning_effort='none' so the gateway never collides enable_thinking=false with default reasoning_effort=high on Anthropic max_tokens>=4096. Thinking sampling: temp=1.0 top_p=0.95 top_k=20. Non-thinking: temp=0.7 top_p=0.8 top_k=20."
+        }
+      },
+      "defaults": {
+        "chat": {
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "max_tokens": 131072,
+          "thinking": {"enabled": true, "effort": "high"}
+        },
+        "meta_tasks": {
+          "title": {"max_tokens": 80, "thinking": {"enabled": false}},
+          "tags": {"max_tokens": 60, "thinking": {"enabled": false}},
+          "followups": {"max_tokens": 220, "thinking": {"enabled": false}}
+        }
+      },
+      "schema_version": 2,
+      "custom_params": {
+        "schema": {
+          "reasoning_effort": {"type": "string", "enum": ["none","low","high","xhigh"], "default": "high", "description": "none = off; low/high/xhigh = real levels (medium aliases to high, max to xhigh)"},
+          "top_k": {"type": "integer", "default": 20},
+          "presence_penalty": {"type": "float", "default": 0.0}
+        },
+        "passthrough": true
+      },
+      "input_map": {
+        "messages": {"type": "array", "required": true, "description": "Chat messages [{role, content|content[]}] (content may include base64 image_url blocks)"},
+        "max_tokens": {"type": "integer", "required": false, "default": 131072, "max": 131072},
+        "temperature": {"type": "float", "required": false, "default": 1.0, "min": 0.0, "max": 2.0, "description": "1.0 thinking / 0.7 non-thinking"},
+        "top_p": {"type": "float", "required": false, "default": 0.95, "description": "0.95 thinking / 0.8 non-thinking"},
+        "top_k": {"type": "integer", "required": false, "default": 20},
+        "stream": {"type": "boolean", "required": false, "default": false},
+        "reasoning_effort": {"type": "string", "required": false, "enum": ["none","low","high","xhigh"], "default": "high", "description": "none/minimal/disabled = thinking off; low/high/xhigh = real effort levels"},
+        "tools": {"type": "array", "required": false, "description": "OpenAI tool definitions (llama.cpp --jinja Qwen4 template)"},
+        "tool_choice": {"type": "string", "required": false},
+        "image": {"type": "string", "required": false, "description": "Base64 image via image_url (mmproj-BF16.gguf vision projector)"},
+        "frequency_penalty": {"type": "float", "required": false, "default": 0.0, "min": -2.0, "max": 2.0},
+        "presence_penalty": {"type": "float", "required": false, "default": 0.0, "min": -2.0, "max": 2.0}
+      },
+      "output_map": {
+        "id": {"type": "string"}, "object": {"type": "string"}, "model": {"type": "string"},
+        "choices": {"type": "array", "items": {"message": "object", "finish_reason": "string"}, "description": "Response choices (includes reasoning / reasoning_content when thinking is ON)"},
+        "usage": {"type": "object", "description": "prompt_tokens, completion_tokens, total_tokens"}
+      },
+      "catalog": {
+        "description_short": "Qwen4-35B-A3B abliterated (UD-Q4_K_M GGUF): reduced-refusal MoE VLM, thinking + tools (1x L40S)",
+        "description": "SC117 abliterated (reduced-refusal) Unsloth Dynamic UD-Q4_K_M GGUF of Qwen4-35B-A3B (35B total / 3B active MoE, hybrid Gated DeltaNet + Qwen Sparse Attention, 20B per-layer n-gram table, mmproj-BF16 vision projector). Served on 1x L40S via llama.cpp (llama-server) with 512K context, MTP speculative decoding, effort-level thinking (low/high/xhigh), image vision, and tool calling. Independent research variant with altered refusal behavior; review outputs before relying on them.",
+        "owned_by": "SC117",
+        "source": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+        "source_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+        "license": "Apache-2.0",
+        "precision": "gguf_ud_q4_k_m",
+        "framework": "llama.cpp",
+        "domain": "nlp",
+        "subdomain": "reasoning",
+        "parameters": "35B total / 3B active (MoE), 1x L40S",
+        "tags": ["chat", "llm", "reasoning", "tool-calling", "vision", "multimodal", "moe", "gguf", "llama.cpp", "abliterated", "long-context"]
+      }
+    }

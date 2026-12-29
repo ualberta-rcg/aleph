@@ -1,0 +1,213 @@
+# SC117/Qwen4-35B-A3B-abliterated-UD-GGUF (UD-Q4_K_M, 35.18 GB + mmproj-BF16.gguf 0.90 GB)
+# on 1x whole L40S (48 GB) via official llama.cpp CUDA server (llama-server).
+#
+# Why llama.cpp instead of vLLM v0.34.0:
+#   Verified 2026-12-29 inside vllm/vllm-openai:v0.34.0: its gguf package has no
+#   QWEN4 / QWEN4EXP architecture (stops at QWEN35MOE) and no 2-shard qwen4exp PLE
+#   GGUF loader. Official llama.cpp server-cuda serves UD-Q4_K_M natively on 1x L40S
+#   (23.7 GB core + 0.90 GB mmproj in VRAM; 11.5 GB PLE shard mmap/host RAM) with
+#   262K context, vision, tools, and thinking.
+#
+# Public card id: Qwen4-35B-A3B-abliterated (mixed-case via --alias + details.yaml;
+# K8s ISVC/PVC/ConfigMap stay lowercase DNS-1123 qwen4-35b-a3b-abliterated).
+# Always-on: minReplicas 1 / maxReplicas 1 (1 whole L40S, no gpumem).
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: qwen4-35b-a3b-abliterated
+  namespace: models
+  annotations:
+    autoscaling.knative.dev/scale-down-delay: "5m"
+    autoscaling.knative.dev/scale-to-zero-pod-retention-period: "15m"
+    serving.knative.dev/progress-deadline: "3600s"
+spec:
+  predictor:
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: node-role.kubernetes.io/control-plane
+                  operator: DoesNotExist
+    minReplicas: 1
+    maxReplicas: 1
+    scaleTarget: 4
+    scaleMetric: concurrency
+    timeout: 600
+    nodeSelector:
+      gpu: "on"
+    initContainers:
+      - name: setup
+        image: python:3.11-slim
+        env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: token
+          - name: HF_XET_HIGH_PERFORMANCE
+            value: "1"
+        command:
+          - bash
+          - -c
+        args:
+          - |
+            set -euo pipefail
+            SHARD1="/data/model/UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf"
+            SHARD2="/data/model/UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00002-of-00002.gguf"
+            MMPROJ="/data/model/mmproj-BF16.gguf"
+            SENTINEL="/data/model/.ud-q4-k-m-ready"
+
+            if [ -f "$SENTINEL" ] && [ -s "$SHARD1" ] && [ -s "$SHARD2" ] && [ -s "$MMPROJ" ]; then
+                echo "UD-Q4_K_M shards + mmproj already verified on PVC, skipping."
+                exit 0
+            fi
+
+            if [ ! -d /data/venv/bin ]; then
+                echo "Creating helper venv on PVC..."
+                python3 -m venv /data/venv
+                /data/venv/bin/pip install -q -U pip
+                /data/venv/bin/pip install -q huggingface_hub hf_transfer
+            fi
+
+            mkdir -p /data/model
+            /data/venv/bin/python3 -u <<'PY'
+            import hashlib, os
+            from pathlib import Path
+            from huggingface_hub import hf_hub_download
+
+            repo = "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF"
+            token = os.environ.get("HF_TOKEN")
+            files = [
+                "UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf",
+                "UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00002-of-00002.gguf",
+                "mmproj-BF16.gguf",
+                "SHA256SUMS.txt",
+            ]
+            for rel in files:
+                dst = Path("/data/model") / rel
+                if dst.is_file() and dst.stat().st_size > 0:
+                    print(f"Already present: {rel} ({dst.stat().st_size:,} bytes)", flush=True)
+                    continue
+                print(f"Downloading {rel} ...", flush=True)
+                hf_hub_download(repo_id=repo, filename=rel, local_dir="/data/model", token=token)
+                print(f"Done: {rel} ({dst.stat().st_size:,} bytes)", flush=True)
+
+            sums_path = Path("/data/model/SHA256SUMS.txt")
+            expected = {}
+            if sums_path.is_file():
+                for line in sums_path.read_text().splitlines():
+                    parts = line.strip().split()
+                    if len(parts) >= 2:
+                        expected[parts[1].lstrip("./")] = parts[0].lower()
+
+            for rel in files[:3]:
+                want = expected.get(rel) or expected.get(os.path.basename(rel))
+                if not want:
+                    print(f"No SHA256SUMS entry for {rel}, skipping hash verify.", flush=True)
+                    continue
+                h = hashlib.sha256()
+                with open(Path("/data/model") / rel, "rb") as fh:
+                    for chunk in iter(lambda: fh.read(8 * 1024 * 1024), b""):
+                        h.update(chunk)
+                got = h.hexdigest().lower()
+                if got != want:
+                    raise RuntimeError(f"SHA256 mismatch on {rel}: got {got}, want {want}")
+                print(f"SHA256 OK: {rel}", flush=True)
+            PY
+
+            touch "$SENTINEL"
+            echo "Staging complete."
+        resources:
+          requests:
+            cpu: "4"
+            memory: 8Gi
+        volumeMounts:
+          - name: qwen4-35b-a3b-abliterated
+            mountPath: /data
+    containers:
+      - name: kserve-container
+        image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:10d74142ccd8580406e68b1da47d449abec619627e80fb1cce10fc75734fdc3a
+        args:
+          - -m
+          - /data/model/UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf
+          - --mmproj
+          - /data/model/mmproj-BF16.gguf
+          - --alias
+          - Qwen4-35B-A3B-abliterated
+          - --host
+          - 0.0.0.0
+          - --port
+          - "8080"
+          - -ngl
+          - "99"
+          - -fa
+          - "on"
+          - --jinja
+          - -c
+          - "524288"
+          - --cache-type-k
+          - q8_0
+          - --cache-type-v
+          - q8_0
+          - --kv-unified
+          - --parallel
+          - "4"
+          - -b
+          - "2048"
+          - -ub
+          - "1024"
+          - --spec-type
+          - draft-mtp
+          - --spec-draft-n-max
+          - "3"
+          - --metrics
+        ports:
+          - containerPort: 8080
+            protocol: TCP
+        resources:
+          requests:
+            cpu: "8"
+            memory: 32Gi
+            nvidia.com/gpu: "1"
+          limits:
+            cpu: "16"
+            memory: 64Gi
+            nvidia.com/gpu: "1"
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 3
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 80
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 180
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 2
+        volumeMounts:
+          - name: qwen4-35b-a3b-abliterated
+            mountPath: /data
+            readOnly: true
+          - name: shm
+            mountPath: /dev/shm
+    volumes:
+      - name: qwen4-35b-a3b-abliterated
+        persistentVolumeClaim:
+          claimName: qwen4-35b-a3b-abliterated
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 8Gi

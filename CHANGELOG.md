@@ -2,6 +2,17 @@
 
 Verified on the HAMi test cluster (control-plane + GPU workers). Newest first.
 
+## 2026-12-29 (later) — `Qwen4-35B-A3B-abliterated` deployed on 1× L40S (`llama.cpp` `UD-Q4_K_M`, 512K ctx, MTP, always-on `min1/max1`)
+
+**What:** deployed `SC117/Qwen4-35B-A3B-abliterated-UD-GGUF` (`UD-Q4_K_M`, 35.18 GB 2-shard GGUF + `mmproj-BF16.gguf` 0.90 GB, Apache-2.0) in `models/qwen4-35b-a3b-abliterated/` under public card ID **`Qwen4-35B-A3B-abliterated`** (K8s DNS-1123 ISVC/PVC/ConfigMap `qwen4-35b-a3b-abliterated`), always-on `minReplicas: 1 / maxReplicas: 1`, 1× whole L40S (no HAMi `gpumem`).
+- **Engine decision:** verified live inside `vllm/vllm-openai:v0.34.0` that `gguf.MODEL_ARCH` stops at `QWEN35MOE` (no `qwen4exp` 2-shard PLE GGUF loader). Deployed on official digest-pinned `ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:10d74142ccd8580406e68b1da47d449abec619627e80fb1cce10fc75734fdc3a` (`b13741`, CUDA 12.8).
+- **Selective staging & integrity:** `setup` initContainer downloads ONLY the 2 `UD-Q4_K_M` shards + `mmproj-BF16.gguf` + `SHA256SUMS.txt` (not the 669 GB repo), verifies SHA256 hashes, and gates on `/data/model/.ud-q4-k-m-ready`.
+- **Settings iteration:** initial 262K/`--parallel 2` boot used only `28.0 GiB` VRAM and exposed an `ANT think OFF` HTTP 500 (`enable_thinking=false` colliding with default `reasoning_effort=high`). Fixed `details.yaml` `off` to `{"reasoning_effort": "none"}`, raised context to **`524,288` (512K)** with `--parallel 4`, `q8_0` unified KV, and native MTP (`--spec-type draft-mtp --spec-draft-n-max 3`) — VRAM **`33.9 GiB / 46.1 GiB`** (`12.2 GiB` free headroom, `11.5 GB` PLE table in host RAM/mmap) and **`121–233` tok/s** decode (2–3× speedup over ~78 tok/s without MTP).
+
+**Validation (2026-12-29, in-pod keyless; authenticated public-edge run relies on operator credentials):**
+- **Pass 1:** **29 PASS / 1 EXP / 0 FAIL / 0 SKIP of 30** (exact mixed-case echo & catalog ID, OpenAI + Anthropic parity, `mmproj-BF16` vision `red`, `get_weather` tools + thinking interaction, real distinct effort levels `low`/`high`/`xhigh`, think-OFF `rc_len=0`, meta-tasks, 8.8K prefill `2.0s`→`0.2s` repeat, 4×2 burst `8/8` in `1.1s`, recovery).
+- **Strict clean-redeploy proof:** deleted ISVC + `-details` ConfigMap, verified `0` pods and `0` Knative revisions (PVC preserved), reapplied from repo files (cached boot **`49 s`**), re-ran full battery: **29 PASS / 1 EXP / 0 FAIL / 0 SKIP of 30**, `0` OOMs, `0` restarts.
+
 ## 2026-12-29 — qwen38-27b upgraded to vLLM v0.34.0 + `maxReplicas: 4` on `qwen38-27b` & `gpt-oss-120b`
 
 **What:**
