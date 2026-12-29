@@ -2,6 +2,19 @@
 
 Verified on the HAMi test cluster (control-plane + GPU workers). Newest first.
 
+## 2026-12-29 (proof pass & scale-to-zero `maxReplicas: 1`) — `command-r-7b` & `qwen25-vl-7b` capped to `maxReplicas: 1`; strict two-pass delete/reapply proofs completed across all updated models
+
+**What:**
+- Capped scale-to-zero models **`models/command-r-7b/`** (`maxReplicas: 3 → 1`) and **`models/qwen25-vl-7b/`** (`maxReplicas: 2 → 1`) so idle/wake-on-demand models hold at most 1 replica (matching `medgemma-27b-it` and `qwen-image-2-1`).
+- Completed the strict two-pass proof step (full `test.py` pass → `kubectl delete isvc` + `-details` ConfigMap → verify `0` pods and `0` Knative revisions with PVCs preserved → reapply from repo files → re-run full `test.py`) across every model updated in this cycle.
+
+**Validation (2026-12-29, in-pod keyless after final delete+reapply):**
+- **`command-r-7b`** (`min0/max1`): Pass 1 **21/5/0** (`2,406/0` sustained) → delete+reapply → Pass 2 **21/5/0** (`2,396/0` sustained), 0 restarts.
+- **`qwen25-vl-7b`** (`min0/max1`): Pass 1 **26/1/0/1s** (`16/0` burst) → delete+reapply → Pass 2 **26/1/0/1s** (`16/0` burst), 0 restarts.
+- **`medgemma-27b-it`** (`min0/max1`): delete+reapply → Pass 2 **25/2/0/1s** (`8/0` burst), 0 restarts.
+- **`gpt-oss-20b`** (`min1/max2`): **32/3/0/0** (35-check), 0 restarts.
+- **`qwen38-27b`** (`min1/max4`): delete+reapply → Pass 2 **43/2/0/3s** (48-check incl. >32K output + `s1`–`s7`), 0 restarts.
+
 ## 2026-12-29 (later) — `Qwen4-35B-A3B-abliterated` deployed on 1× L40S (`llama.cpp` `UD-Q4_K_M`, 512K ctx, MTP, always-on `min1/max1`)
 
 **What:** deployed `SC117/Qwen4-35B-A3B-abliterated-UD-GGUF` (`UD-Q4_K_M`, 35.18 GB 2-shard GGUF + `mmproj-BF16.gguf` 0.90 GB, Apache-2.0) in `models/qwen4-35b-a3b-abliterated/` under public card ID **`Qwen4-35B-A3B-abliterated`** (K8s DNS-1123 ISVC/PVC/ConfigMap `qwen4-35b-a3b-abliterated`), always-on `minReplicas: 1 / maxReplicas: 1`, 1× whole L40S (no HAMi `gpumem`).

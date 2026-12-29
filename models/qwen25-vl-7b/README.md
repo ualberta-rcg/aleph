@@ -42,7 +42,7 @@ Last run (2026-12-28, vLLM `v0.34.0`, in-pod keyless after clean delete+reapply)
 | Reasoning Parser | None (non-reasoning model) |
 | Tool Call Parser | hermes |
 | Vision | Yes (images + video, up to 20 images, 1 video) |
-| Scale-to-Zero | 15m idle (`minReplicas: 0`, `maxReplicas: 2`) |
+| Scale-to-Zero | 15m idle (`minReplicas: 0`, `maxReplicas: 1`) |
 | Cold Start | ~1–2 minutes (cached init skips `pip install`) |
 
 ## Model Highlights

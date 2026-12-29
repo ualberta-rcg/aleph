@@ -28,7 +28,7 @@ curl -X POST http://<gateway>/v1/chat/completions \
 
 | Setting | Value |
 |---------|-------|
-| minReplicas | 0 (scale to zero) |
+| minReplicas | 0 (scale to zero, maxReplicas: 1) |
 | idle_retention | 15m |
 | Context Window | 65536 tokens |
 | Streaming | Yes |

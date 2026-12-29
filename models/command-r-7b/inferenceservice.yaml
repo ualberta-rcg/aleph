@@ -22,8 +22,8 @@ spec:
             - matchExpressions:
                 - key: node-role.kubernetes.io/control-plane
                   operator: DoesNotExist
-    minReplicas: 0  # 2026-08-19: 2 reqs/7d — scale-to-zero, wake on demand
-    maxReplicas: 3
+    minReplicas: 0  # 2026-08-19: scale-to-zero, wake on demand
+    maxReplicas: 1
     scaleMetric: concurrency
     # vLLM continuous-batching handles many concurrent chats per pod (max-num-seqs 256,
     # 32GB KV-cache slice); target=5 scaled out while KV cache was ~0%. 24 packs real
