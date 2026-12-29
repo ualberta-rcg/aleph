@@ -9,16 +9,16 @@
 # GDN prefill — logged at startup. The old VLLM_ATTENTION_BACKEND env is dropped: this
 # build ignores it (0.20.2 logged "Unknown vLLM environment variable").
 #
-# Image: vLLM v0.29.0 digest (upgraded 2026-09-15 from the fleet 0.20.2 pin — see
-# CHANGELOG): lifts the OpenAI effort-enum so real xhigh works (model accepts
-# low/medium/xhigh only; "high" stays a card alias to xhigh), accepts max_tokens up to
-# 131072, and accounts CUDA-graph memory inside the util budget (default since v0.21).
+# Image: vLLM v0.34.0 digest (upgraded 2026-12-29 from v0.29.0 — see CHANGELOG):
+# Model Runner V2, extensible KV cache, prompt_logprobs OOM fix, real xhigh effort
+# (model accepts low/medium/xhigh only; "high" stays a card alias to xhigh), and
+# max_tokens up to 131072.
 # KV: nvfp4 has no attention backend on SM89 (tested, rejected 2026-09-15) but
 # int4_per_token_head works via TRITON_ATTN and gives 1.78x the fp8 pool; context is
 # YaRN-scaled 2x to 512K (probe-verified marker recall at 522,240 tokens).
 #
 # Always-on (popular model): minReplicas 1 = one warm TP2 replica (2 whole L40S);
-# maxReplicas 6 (12 L40S at peak, taken only under real concurrency). scaleTarget 16
+# maxReplicas 4 (8 L40S at peak, taken only under real concurrency). scaleTarget 16
 # < max-num-seqs 64 leaves per-pod burst headroom (oss-120b lesson: max-num-seqs is
 # the real per-pod cap).
 apiVersion: serving.kserve.io/v1beta1
@@ -40,7 +40,7 @@ spec:
                 - key: node-role.kubernetes.io/control-plane
                   operator: DoesNotExist
     minReplicas: 1
-    maxReplicas: 6
+    maxReplicas: 4
     scaleTarget: 16
     scaleMetric: concurrency
     timeout: 600
@@ -100,7 +100,7 @@ spec:
             mountPath: /data
     containers:
       - name: kserve-container
-        image: index.docker.io/vllm/vllm-openai@sha256:c2914767605584b6d8f45686b82de173ecc99e781897aa3d0a66dacd72c51ae1
+        image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
         command:
           - vllm
         args:

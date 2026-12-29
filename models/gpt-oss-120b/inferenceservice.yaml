@@ -24,7 +24,7 @@ spec:
     # Each pod = 2 whole GPUs (TP2). maxReplicas 4 ⇒ up to 8 L40S (all GPUs) under heavy
     # concurrency — can starve other models; cap with a lower maxReplicas if that bites.
     minReplicas: 1
-    maxReplicas: 1
+    maxReplicas: 4
     scaleTarget: 16
     scaleMetric: concurrency
     timeout: 600

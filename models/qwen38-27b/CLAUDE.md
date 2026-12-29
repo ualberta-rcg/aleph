@@ -38,7 +38,7 @@ top_k=20 presence_penalty=1.5`.
 
 | Setting | Ours | Recipe / note |
 |---|---|---|
-| image | vLLM **0.29.0** digest `sha256:c291476…` (upgraded from fleet 0.20.2 on 2026-09-15 for real xhigh + 131k outputs) | 0.20.2 worked (arch in registry) but capped efforts at medium and its env-var attention override was inert |
+| image | vLLM **v0.34.0** digest `sha256:20fdb089…` (upgraded 2026-12-29 from v0.29.0; Model Runner V2, `FULL_AND_PIECEWISE` breakable CUDA graphs, extensible KV, `prompt_logprobs` OOM fix) | 0.29.0 lifted effort-enum + 131K outputs; 0.34.0 cuts init ~200s→121s and unifies with fleet pin |
 | TP | 2 (whole GPUs, no gpumem) | recipe FP8 reference is TP4 on GB300; TP2 fits L40S pair (2 replicas per 4-GPU node) |
 | `--max-model-len` | **524288** + YaRN 2× hf-override | 262144 native; HF card documents YaRN (factor 2 for ~512K). 512K boundary probe passed (markers recalled at 522,240 tok). Short-text sanity unchanged. Needs `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1` |
 | `--kv-cache-dtype fp8` | ✓ (FlashInfer backend) | **fallback: `int4_per_token_head` = 1.78× pool (2.44M tok, TRITON_ATTN) but giant one-shot prefills 1.6-4× slower; nvfp4 has NO backend on SM89 (tested — worker ValueError, crashloop)** |
@@ -74,6 +74,12 @@ Both are single synthetic text requests with thinking disabled — not concurren
 arbitrary-document guarantees. The probe lives on as the env-gated boundary check in
 `test.py` (needs `CONTEXT_GATEWAY_URL` + `CONTEXT_ENGINE_URL`, sends exactly one
 full-boundary request, no retries).
+
+## Measured (v0.34.0 @ 0.90 on 2026-12-29; prior 0.29.0/0.20.2 retained below)
+
+- **2026-12-29 (`v0.34.0`, `min1/max4`, clean delete+reapply, PVC `qwen38-27b` kept):**
+  - Startup (2× whole L40S TP2): `FLASHINFER` + `PYNCCL` + `FULL_AND_PIECEWISE` breakable CUDA graphs (`use_breakable_cudagraph=True`, up from PIECEWISE-only on 0.29) + MTP (`num_spec_tokens=3`); weights `19.69 s` (+ `0.42 s` MTP drafter); **`18.83 GiB`/GPU fp8 KV → `1,108,188` tokens (`2.11×` @ 524,288 ctx)** (`2.33 GiB` transient reserve); engine init **`121.34 s`** (down from ~`200 s` on 0.29).
+  - Full 48-check `test.py` (in-pod keyless): **43 PASS / 2 EXP / 0 FAIL / 3 SKIP** (skips: video ×2 + boundary probe) — >32K output (`33,599` tok), real effort distinctness (`148/150/286`), `prompt_logprobs`, `s2` 24.5K prefill `12.5s`, `s3` repeat prefix cache `6.4s→0.4s` (6%), `s4` 8×8K burst `4.6s` wall, `s5a` 19.7K+img `2.2s`, `s6` 20-mix `16.8s`, `s7` alive `0.3s`; **0 OOM/EngineDead, 0 restarts**.
 
 ## Measured (0.20.2 @ 0.88 on 2026-08-26; 0.29.0 @ 0.90 on 2026-09-15 lab)
 

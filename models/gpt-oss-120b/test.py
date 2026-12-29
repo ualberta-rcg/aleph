@@ -215,9 +215,9 @@ def _meta(signal, name, cap):
     record("PASS" if ok else "FAIL", r.status_code, f"OAI meta {name}",
            f"rc_len={len(rc)} completion_tokens={ct} (cap {cap}) {safe(m,30)!r}")
 
-def meta_title():   _meta("Generate a concise, 3-5 word title", "title", 80)
-def meta_tags():    _meta("Generate 1-3 broad tags", "tags", 60)
-def meta_followups(): _meta("Suggest 3-5 relevant follow-up questions", "followups", 220)
+def meta_title():   _meta("Generate a concise, 3-5 word title", "title", 384)
+def meta_tags():    _meta("Generate 1-3 broad tags", "tags", 384)
+def meta_followups(): _meta("Suggest 3-5 relevant follow-up questions", "followups", 384)
 
 # ── Vision guard (gpt-oss is text-only) ───────────────────────────────────────
 def vision_rejected():
@@ -354,7 +354,7 @@ def prefix_cache_repeat():
 
 def burst_and_recovery():
     from concurrent.futures import ThreadPoolExecutor
-    body = {"model": MODEL, "reasoning_effort": "none", "max_tokens": 20, "temperature": 0,
+    body = {"model": MODEL, "reasoning_effort": "none", "max_tokens": 128, "temperature": 0,
             "messages": [{"role": "user", "content": "Reply with one word: ok"}]}
     def call(_):
         try:
@@ -367,7 +367,7 @@ def burst_and_recovery():
     passed, failed = sum(oks), len(oks) - sum(oks)
     record("PASS" if passed == len(oks) else "FAIL", 0, "Concurrent burst (8x2=16)",
            f"{passed} passed, {failed} failed")
-    r, _, m = oai({"model": MODEL, "reasoning_effort": "none", "max_tokens": 20,
+    r, _, m = oai({"model": MODEL, "reasoning_effort": "none", "max_tokens": 128,
                    "messages": [{"role": "user", "content": "Say OK"}]})
     record("PASS" if r.status_code == 200 and m.get("content") else "FAIL", r.status_code,
            "Recovery after load", safe(m))

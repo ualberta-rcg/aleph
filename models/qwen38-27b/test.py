@@ -1,6 +1,6 @@
 """qwen38-27b comprehensive gateway test.
 
-Qwen3.8-27B-FP8 (hybrid GDN VLM, TP2, vLLM 0.29.0 digest). Effort mode with REAL
+Qwen3.8-27B-FP8 (hybrid GDN VLM, TP2, vLLM v0.34.0 digest). Effort mode with REAL
 levels low/medium/xhigh (body-level reasoning_effort and chat_template_kwargs both
 reach the template on this build; the card aliases high/max up to xhigh). Think-OFF =
 enable_thinking:false via chat_template_kwargs or reasoning_effort none. Vision
@@ -623,6 +623,16 @@ def context_boundary():
     except Exception as e:
         record("ERR", 0, "256K boundary probe", str(e)[:120])
 
+def completions_logprobs():
+    r = req("POST", "/v1/completions", {
+        "model": MODEL, "prompt": "The capital of France is", "max_tokens": 1,
+        "temperature": 0, "echo": True, "logprobs": 1,
+    })
+    ok = r.status_code == 200 and bool((r.json().get("choices") or [{}])[0].get("logprobs"))
+    record("PASS" if ok else "FAIL", r.status_code, "OAI /v1/completions prompt_logprobs",
+           f"ok={ok}" if ok else r.text[:80])
+
+
 if __name__ == "__main__":
     print("=" * 66, flush=True); print(f"{MODEL} comprehensive gateway test (vision+video+tools)", flush=True)
     print("=" * 66, flush=True)
@@ -631,7 +641,7 @@ if __name__ == "__main__":
               long_output, truncation,
               usage, resources, prefix_cache, think_on_medium, think_on_high_alias,
               think_effort_scales, think_off, think_budget, think_stream,
-              meta_title, meta_tags, meta_followups,
+              meta_title, meta_tags, meta_followups, completions_logprobs,
               ant_basic, ant_stream, ant_system, ant_temp0, ant_tools,
               ant_think_on, ant_think_off, guard_embed, guard_badmodel, catalog,
               s1_baseline, s2_long_prefill, s3_prefix_cache_hit, s4_concurrent_burst,

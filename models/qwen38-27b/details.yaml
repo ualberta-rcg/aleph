@@ -11,6 +11,7 @@ data:
       "id": "qwen38-27b",
       "status": "production",
       "type": "chat",
+      "mode": "api",
       "endpoints": {
         "primary": "/v1/chat/completions",
         "health": "/v1/models"
@@ -52,7 +53,7 @@ data:
           "on":  {"reasoning_effort": "medium"},
           "off": {"chat_template_kwargs": {"enable_thinking": false}},
           "off_max_tokens": 2048,
-          "note": "Managed thinking on vLLM 0.29.0. Real effort levels are low/medium/xhigh (verified 2026-09-15: distinct reasoning lengths, xhigh > medium > low). The model accepts only low/medium/xhigh (its own default is xhigh, too slow on L40S for a fleet default -> card defaults medium), so high/max alias UP to xhigh. Both body-level reasoning_effort and chat_template_kwargs.reasoning_effort reach the template on this build. ON exposes `reasoning` (preserve_thinking on by default: reasoning retained across turns); OFF (none/minimal/disabled) -> enable_thinking false: no reasoning + max_tokens capped to off_max_tokens. Thinking sampling: temp=1.0 top_p=0.95 top_k=20. Non-thinking sampling: temp=0.7 top_p=0.8 top_k=20 presence_penalty=1.5."
+          "note": "Managed thinking on vLLM v0.34.0. Real effort levels are low/medium/xhigh (distinct reasoning lengths, xhigh > medium > low). The model accepts only low/medium/xhigh (its own default is xhigh, too slow on L40S for a fleet default -> card defaults medium), so high/max alias UP to xhigh. Both body-level reasoning_effort and chat_template_kwargs.reasoning_effort reach the template on this build. ON exposes `reasoning` (preserve_thinking on by default: reasoning retained across turns); OFF (none/minimal/disabled) -> enable_thinking false: no reasoning + max_tokens capped to off_max_tokens. Thinking sampling: temp=1.0 top_p=0.95 top_k=20. Non-thinking sampling: temp=0.7 top_p=0.8 top_k=20 presence_penalty=1.5."
         }
       },
       "defaults": {

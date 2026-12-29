@@ -28,7 +28,7 @@ curl $GW/v1/messages -d '{"model":"gpt-oss-120b","max_tokens":16000,
 
 ## Resources
 - 2× L40S (whole devices, no `gpumem`), **TP2**, `--disable-custom-all-reduce` (L40S PCIe topology, no NVLink P2P), `vllm/vllm-openai:v0.34.0@sha256:20fdb089…`, `util 0.88`, `--kv-cache-dtype fp8`, `--enable-prefix-caching`, `--max-num-seqs 16`, `--max-num-batched-tokens 8192`, `livenessProbe 15s×2`.
-- Weights ~60 GB on PVC (`gpt-oss-120b`, init skips `pip install` when cached). Always-on (`minReplicas: 1`, `maxReplicas: 1`, `scaleTarget: 16`).
+- Weights ~60 GB on PVC (`gpt-oss-120b`, init skips `pip install` when cached). Always-on (`minReplicas: 1`, `maxReplicas: 4`, `scaleTarget: 16`).
 
 ## Testing
 The 38-check battery runs against the gateway:

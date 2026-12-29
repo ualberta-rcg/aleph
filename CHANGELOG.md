@@ -2,6 +2,16 @@
 
 Verified on the HAMi test cluster (control-plane + GPU workers). Newest first.
 
+## 2026-12-29 — qwen38-27b upgraded to vLLM v0.34.0 + `maxReplicas: 4` on `qwen38-27b` & `gpt-oss-120b`
+
+**What:**
+- **`models/qwen38-27b/`**: upgraded from `vLLM v0.29.0` (`sha256:c291476…`) to digest-pinned `vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1` and set `maxReplicas: 6 → 4` (always-on `min1/max4`, `scaleTarget: 16`) via fail-closed `kubectl delete isvc` + wait for 0 pods/0 revisions + per-file re-apply (PVC `qwen38-27b` preserved). Retained 512K YaRN (`--hf-overrides`), `fp8` KV (`FLASHINFER`), `--enable-prefix-caching`, MTP 3-token spec decode, vision/video `64/4`, `qwen3` reasoning + `qwen3_coder` tool parsers, and `livenessProbe 15s×2`. Added `"mode": "api"` and updated thinking note in `details.yaml`; added `/v1/completions` `prompt_logprobs` regression check to `test.py`; refreshed `README.md` and `CLAUDE.md`.
+- **`models/gpt-oss-120b/`**: raised `maxReplicas: 1 → 4` (always-on `min1/max4`, `scaleTarget: 16`, already on `vLLM v0.34.0`) via fail-closed delete + wait + re-apply (PVC `gpt-oss-120b` preserved); refreshed `README.md` and `CLAUDE.md`.
+
+**Validation (2026-12-29, in-pod keyless batteries after clean delete+reapply; authenticated public-edge run still relies on operator credentials):**
+- **`qwen38-27b`**: startup (2× whole L40S TP2) `FLASHINFER` + `PYNCCL` + `FULL_AND_PIECEWISE` breakable CUDA graphs + MTP (`num_spec_tokens=3`), weights `19.69 s` (+ `0.42 s` MTP), `18.83 GiB`/GPU fp8 KV → **`1,108,188` tokens (`2.11×` @ `524,288` ctx)**, engine init **`121.34 s`** (down from ~`200 s` on `v0.29.0`). Full 48-check `test.py`: **43 PASS / 2 EXP / 0 FAIL / 3 SKIP** (skips: env-gated video ×2 + boundary probe) — >32K completion (`33,599` tok), real effort distinctness (`low=148 / medium=150 / xhigh=286`), `prompt_logprobs`, `s2` 24.5K prefill `12.5s`, `s3` repeat prefix cache `6.4s→0.4s` (6%), `s4` 8×8K burst `4.6s` wall, `s5a` 19.7K+img `2.2s`, `s6` 20-mix `16.8s`, `s7` alive `0.3s`; **0 OOM/EngineDead, 0 restarts**.
+- **`gpt-oss-120b`**: clean recreate verified `READY=True` at `min1/max4`; full 38-check `test.py`: **35 PASS / 3 EXP / 0 FAIL / 0 SKIP**, 0 restarts.
+
 ## 2026-12-28 — Istio hub migration (`docker.io/istio`) + vLLM v0.34.0 upgrades (`command-r-7b`, `qwen25-vl-7b`, `medgemma-27b-it`, `gpt-oss-120b`), `qwen-image-2-1` recovery, and `gpt-oss-20b` / `gpt-oss-120b` replica caps
 
 **What:**
